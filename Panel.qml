@@ -7,7 +7,7 @@ import "Model.js" as Model
 
 // Bar widget and control panel. The countdown itself runs in Service.qml;
 // this file shows it in the bar slot and in a KeyboardPanel, and forwards
-// start, pause, reset and skip to the service.
+// session actions to the service.
 Panel {
   id: root
   moduleName: "jg.pomodoro"
@@ -18,30 +18,33 @@ Panel {
   readonly property bool vertical: bar ? bar.vertical === true : false
   readonly property var cfg: Model.normalizeSettings(settings)
 
+  readonly property string sessionState: service ? service.sessionState : "idle"
   readonly property string phase: service ? service.phase : "focus"
   readonly property bool running: service ? service.running : false
-  readonly property bool paused: service ? service.paused : false
+  readonly property bool paused: sessionState === "paused" || sessionState === "held"
   readonly property bool onBreak: Model.isBreak(phase)
   readonly property int remainingMs: service ? service.remainingMs : Model.phaseDurationMs("focus", cfg)
   readonly property int completedFocus: service ? service.completedFocus : 0
   readonly property real progress: service ? service.progress : 0
-  readonly property bool engaged: running || paused
+  readonly property bool engaged: sessionState !== "idle"
 
   readonly property string phaseGlyph: onBreak ? "" : ""
   readonly property string clockText: localizeDigits(Model.formatClock(remainingMs))
   readonly property string shortText: localizeDigits(Model.formatShort(remainingMs))
   readonly property string phaseTitle: strings.t("phase." + phase)
-  readonly property string statusTitle: running ? strings.t("status.running") : (paused ? strings.t("status.paused") : strings.t("status.ready"))
-  readonly property string tooltip: running ? strings.t("tooltip.running").arg(phaseTitle).arg(clockText) : (paused ? strings.t("tooltip.paused").arg(phaseTitle).arg(clockText) : strings.t("tooltip.idle").arg(phaseTitle))
+  readonly property string statusTitle: sessionState === "held" ? strings.t("status.held") : (running ? strings.t("status.running") : (paused ? strings.t("status.paused") : strings.t("status.ready")))
+  readonly property string tooltip: sessionState === "held" ? strings.t("tooltip.held").arg(clockText) : (running ? strings.t("tooltip.running").arg(phaseTitle).arg(clockText) : (paused ? strings.t("tooltip.paused").arg(phaseTitle).arg(clockText) : strings.t("tooltip.idle").arg(phaseTitle)))
 
   readonly property var focusOptions: Model.FOCUS_PRESETS
   readonly property var breakOptions: Object.keys(Model.BREAK_LENGTHS)
 
   // Keyboard cursor: a row name and a column inside it. Rows run top to
   // bottom; Left/Right walks the chips of the actions, Focus and Break rows.
-  readonly property var rows: ["actions", "focus", "break", "notify", "chime", "breakScreen", "pauseWhenLocked", "pauseMedia"]
+  readonly property var timerActionNames: actionsFor(sessionState)
+  readonly property var rows: ["count", "actions", "focus", "break", "notify", "chime", "breakScreen", "pauseWhenLocked", "pauseMedia"]
   readonly property var rowWidths: ({
-      actions: 3,
+      count: 1,
+      actions: timerActionNames.length,
       focus: focusOptions.length,
       break: breakOptions.length,
       notify: 1,
@@ -140,6 +143,47 @@ Panel {
     return strings.t(value === "long" ? "break.long" : "break.short").arg(Commons.I18n.formatNumber(Model.BREAK_LENGTHS[value]));
   }
 
+  function actionsFor(currentState) {
+    switch (currentState) {
+    case "focus":
+      return ["pause", "stop", "skip"];
+    case "paused":
+      return ["resume", "stop", "skip"];
+    case "held":
+      return ["resume", "stop"];
+    case "break":
+      return ["stop", "skip", "extend"];
+    default:
+      return ["start"];
+    }
+  }
+
+  function activateTimerAction(action) {
+    switch (action) {
+    case "start":
+    case "resume":
+      startTimer();
+      break;
+    case "pause":
+      pauseTimer();
+      break;
+    case "stop":
+      stopPhase();
+      break;
+    case "skip":
+      skipPhase();
+      break;
+    case "extend":
+      extendPhase();
+      break;
+    }
+  }
+
+  function clampActionCursor() {
+    if (row === "actions")
+      col = Math.max(0, Math.min(timerActionNames.length - 1, col));
+  }
+
   function placeCursor(nextRow, nextCol) {
     cursorActive = true;
     row = nextRow;
@@ -170,17 +214,14 @@ Panel {
   // which is what the key hint promises.
   function activateCursor() {
     if (!cursorActive) {
-      toggleTimer();
+      activateTimerAction(timerActionNames[0]);
       return;
     }
-    if (row === "actions") {
-      if (col === 0)
-        toggleTimer();
-      else if (col === 1)
-        resetTimer();
-      else
-        skipPhase();
-    } else if (row === "focus")
+    if (row === "actions")
+      activateTimerAction(timerActionNames[col]);
+    else if (row === "count")
+      resetCount();
+    else if (row === "focus")
       updateSetting("focusMinutes", focusOptions[col]);
     else if (row === "break")
       updateSetting("breakLength", breakOptions[col]);
@@ -190,11 +231,14 @@ Panel {
 
   function handleTextKey(text) {
     if (text === "r" || text === "R")
-      resetTimer();
+      stopPhase();
     else if (text === "s" || text === "S" || text === "n" || text === "N")
       skipPhase();
+    else if (text === "e" || text === "E")
+      extendPhase();
   }
 
+  onTimerActionNamesChanged: clampActionCursor()
   onSettingsChanged: pushSettings()
   onServiceChanged: pushSettings()
   Component.onCompleted: pushSettings()
@@ -467,14 +511,40 @@ Panel {
         }
 
         // ---------- Sessions done ----------
-        Text {
+        Item {
           width: parent.width
-          textFormat: Text.PlainText
-          text: strings.tn("sessions.done", root.completedFocus).arg(Commons.I18n.formatNumber(root.completedFocus))
-          color: Qt.darker(root.bar.foreground, 1.4)
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          elide: Text.ElideRight
+          implicitHeight: Math.max(countLabel.implicitHeight, countReset.implicitHeight)
+
+          Text {
+            id: countLabel
+            anchors.left: parent.left
+            anchors.right: countReset.left
+            anchors.rightMargin: Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.tn("sessions.done", root.completedFocus).arg(Commons.I18n.formatNumber(root.completedFocus))
+            color: Qt.darker(root.bar.foreground, 1.4)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            elide: Text.ElideRight
+          }
+
+          Button {
+            id: countReset
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            text: strings.t("action.resetCount")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            bordered: true
+            hasCursor: root.cursorActive && root.row === "count"
+            onClicked: root.resetCount()
+            onHovered: h => {
+              if (h)
+                root.placeCursor("count", 0);
+            }
+          }
         }
 
         // ---------- Actions ----------
@@ -482,54 +552,28 @@ Panel {
           id: actionRow
           width: parent.width
           spacing: Style.space(6)
-          readonly property real cellWidth: (width - spacing * 2) / 3
+          readonly property real cellWidth: (width - spacing * (root.timerActionNames.length - 1)) / root.timerActionNames.length
 
-          Button {
-            width: actionRow.cellWidth
-            iconText: root.running ? "" : ""
-            text: root.running ? strings.t("action.pause") : (root.paused ? strings.t("action.resume") : strings.t("action.start"))
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.bodySmall
-            bordered: true
-            active: root.running
-            hasCursor: root.cursorActive && root.row === "actions" && root.col === 0
-            onClicked: root.toggleTimer()
-            onHovered: h => {
-              if (h)
-                root.placeCursor("actions", 0);
-            }
-          }
+          Repeater {
+            model: root.timerActionNames
 
-          Button {
-            width: actionRow.cellWidth
-            iconText: ""
-            text: strings.t("action.reset")
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.bodySmall
-            bordered: true
-            hasCursor: root.cursorActive && root.row === "actions" && root.col === 1
-            onClicked: root.resetTimer()
-            onHovered: h => {
-              if (h)
-                root.placeCursor("actions", 1);
-            }
-          }
-
-          Button {
-            width: actionRow.cellWidth
-            iconText: ""
-            text: strings.t("action.skip")
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.bodySmall
-            bordered: true
-            hasCursor: root.cursorActive && root.row === "actions" && root.col === 2
-            onClicked: root.skipPhase()
-            onHovered: h => {
-              if (h)
-                root.placeCursor("actions", 2);
+            Button {
+              required property string modelData
+              required property int index
+              width: actionRow.cellWidth
+              iconText: modelData === "pause" ? "" : (modelData === "stop" ? "" : (modelData === "skip" ? "" : (modelData === "extend" ? "" : "")))
+              text: strings.t("action." + modelData)
+              foreground: root.bar.foreground
+              fontFamily: root.bar.fontFamily
+              fontSize: Style.font.bodySmall
+              bordered: true
+              active: index === 0 && root.running
+              hasCursor: root.cursorActive && root.row === "actions" && root.col === index
+              onClicked: root.activateTimerAction(modelData)
+              onHovered: h => {
+                if (h)
+                  root.placeCursor("actions", index);
+              }
             }
           }
         }
@@ -537,7 +581,7 @@ Panel {
         Text {
           textFormat: Text.PlainText
           width: parent.width
-          text: strings.t("hint.keys")
+          text: strings.t("hint.keys." + root.sessionState)
           color: Qt.darker(root.bar.foreground, 1.6)
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.caption

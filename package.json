@@ -20,7 +20,7 @@
 	"scripts": {
 		"format:js": "biome format --write",
 		"lint:js": "biome lint --write",
-		"test": "node Model.test.js",
+		"test": "node Model.test.js && node tests/service.test.js && node tests/ui-contract.test.js",
 		"format:qml": "/usr/lib/qt6/bin/qmlformat --inplace *.qml",
 		"lint:qml": "mkdir -p .qml-imports && ln -sfn /usr/share/omarchy/shell .qml-imports/qs && /usr/lib/qt6/bin/qmllint -I .qml-imports *.qml"
 	},

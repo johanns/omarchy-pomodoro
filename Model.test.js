@@ -32,7 +32,7 @@ const names = [
 	"plainText",
 	"lockCheck",
 	"breakEndHolds",
-	"skipStartsNext",
+	"nextSessionState",
 	"parseLockAnswer",
 	"parseLockOverride",
 	"playersToPause",
@@ -62,10 +62,16 @@ function same(actual, expected) {
 }
 
 let passed = 0;
+let failed = 0;
 function test(name, fn) {
-	fn();
-	passed += 1;
-	console.log(`ok - ${name}`);
+	try {
+		fn();
+		passed += 1;
+		console.log(`ok - ${name}`);
+	} catch (error) {
+		failed += 1;
+		console.error(`not ok - ${name}`, error);
+	}
 }
 
 const MIN = 60000;
@@ -196,11 +202,12 @@ test("progress fraction is bounded", () => {
 	assert.equal(Model.fraction(10, 0), 0);
 });
 
-test("state v2 round-trips, keeps the duration, and a running timer keeps its end time", () => {
+test("state v3 round-trips, keeps the duration, and a running timer keeps its end time", () => {
 	const s = Model.normalizeSettings({});
 	const now = 1_700_000_000_000;
 	const raw = Model.serializeState(
 		{
+			sessionState: "break",
 			phase: "break",
 			running: true,
 			endsAt: now + 90000,
@@ -210,9 +217,10 @@ test("state v2 round-trips, keeps the duration, and a running timer keeps its en
 		},
 		now,
 	);
-	assert.equal(JSON.parse(raw).version, 2);
+	assert.equal(JSON.parse(raw).version, 3);
 	const back = Model.parseState(raw, s, now + 30000);
 	same(back, {
+		sessionState: "break",
 		phase: "break",
 		running: true,
 		endsAt: now + 90000,
@@ -227,7 +235,7 @@ test("state v2 round-trips, keeps the duration, and a running timer keeps its en
 	assert.equal(expired.remainingMs, 0);
 });
 
-test("state v1 migrates: break phases merge, duration comes from settings", () => {
+test("state v1 migrates: non-running break returns to idle focus", () => {
 	const s = Model.normalizeSettings({ breakLength: "long" });
 	const v1 = JSON.stringify({
 		version: 1,
@@ -239,11 +247,12 @@ test("state v1 migrates: break phases merge, duration comes from settings", () =
 		savedAt: 0,
 	});
 	same(Model.parseState(v1, s, 0), {
-		phase: "break",
+		sessionState: "idle",
+		phase: "focus",
 		running: false,
 		endsAt: 0,
-		durationMs: 15 * MIN,
-		remainingMs: 2 * MIN,
+		durationMs: 25 * MIN,
+		remainingMs: 25 * MIN,
 		completedFocus: 3,
 		lockHeld: false,
 		mediaPaused: [],
@@ -332,6 +341,7 @@ test("state parsing rejects garbage and bounds values", () => {
 	const s = Model.normalizeSettings({});
 	const fresh = Model.initialState(s);
 	same(fresh, {
+		sessionState: "idle",
 		phase: "focus",
 		running: false,
 		endsAt: 0,
@@ -345,7 +355,7 @@ test("state parsing rejects garbage and bounds values", () => {
 	same(Model.parseState('{"version":2,"phase":"<b>x</b>"}', s, 0), fresh);
 	same(Model.parseState('{"version":3,"phase":"focus"}', s, 0), fresh);
 	const big = Model.parseState(
-		'{"version":2,"phase":"focus","running":false,"durationMs":9e15,"remainingMs":9e15,"completedFocus":1e9}',
+		'{"version":2,"phase":"focus","running":false,"durationMs":60000,"remainingMs":9e15,"completedFocus":1e9}',
 		s,
 		0,
 	);
@@ -364,6 +374,7 @@ test("a paused session longer than the default survives restore before settings 
 	const defaults = Model.normalizeSettings({});
 	const raw = Model.serializeState(
 		{
+			sessionState: "paused",
 			phase: "focus",
 			running: false,
 			endsAt: 0,
@@ -461,10 +472,109 @@ test("break end: focus is held while locked and starts at once otherwise", () =>
 	assert.equal(Model.breakEndHolds(false, off), false);
 });
 
-test("skip: from a break the next focus session starts; from focus the break stays idle", () => {
-	assert.equal(Model.skipStartsNext("break"), true);
-	assert.equal(Model.skipStartsNext("focus"), false);
-	// the skipped break leaves the count unchanged
+test("session action matrix: every legal transition and otherwise no change", () => {
+	const actions = [
+		"start",
+		"pause",
+		"stop",
+		"reset",
+		"skip",
+		"toggle",
+		"expire",
+		"lock",
+		"unlock",
+		"disableLock",
+		"extend",
+		"unknown",
+		"constructor",
+	];
+	const cases = [
+		[
+			"idle",
+			[
+				"focus",
+				"idle",
+				"idle",
+				"idle",
+				"idle",
+				"focus",
+				"idle",
+				"idle",
+				"idle",
+				"idle",
+			],
+		],
+		[
+			"focus",
+			[
+				"focus",
+				"paused",
+				"idle",
+				"idle",
+				"break",
+				"paused",
+				"break",
+				"held",
+				"focus",
+				"focus",
+			],
+		],
+		[
+			"paused",
+			[
+				"focus",
+				"paused",
+				"idle",
+				"idle",
+				"break",
+				"focus",
+				"paused",
+				"paused",
+				"paused",
+				"paused",
+			],
+		],
+		[
+			"held",
+			[
+				"focus",
+				"paused",
+				"idle",
+				"idle",
+				"held",
+				"focus",
+				"held",
+				"held",
+				"focus",
+				"paused",
+			],
+		],
+		[
+			"break",
+			[
+				"break",
+				"break",
+				"idle",
+				"idle",
+				"focus",
+				"idle",
+				"focus",
+				"break",
+				"break",
+				"break",
+			],
+		],
+	];
+	for (const [state, results] of cases) {
+		for (const [index, action] of actions.entries()) {
+			assert.equal(
+				Model.nextSessionState(state, action),
+				results[index] ?? state,
+				`${state} + ${action}`,
+			);
+		}
+	}
+	// The skipped break leaves the completion count unchanged.
 	same(Model.advance("break", 3), { phase: "focus", completedFocus: 3 });
 });
 
@@ -481,6 +591,7 @@ test("state: a lock hold round-trips; a 1.1.0 file and invalid holds read as not
 	const now = 1_700_000_000_000;
 	const held = Model.serializeState(
 		{
+			sessionState: "held",
 			phase: "focus",
 			running: false,
 			endsAt: 0,
@@ -491,8 +602,9 @@ test("state: a lock hold round-trips; a 1.1.0 file and invalid holds read as not
 		},
 		now,
 	);
-	assert.equal(JSON.parse(held).version, 2);
+	assert.equal(JSON.parse(held).version, 3);
 	same(Model.parseState(held, s, now), {
+		sessionState: "held",
 		phase: "focus",
 		running: false,
 		endsAt: 0,
@@ -514,6 +626,7 @@ test("state: a lock hold round-trips; a 1.1.0 file and invalid holds read as not
 		savedAt: now,
 	});
 	same(Model.parseState(old, s, now), {
+		sessionState: "idle",
 		phase: "focus",
 		running: false,
 		endsAt: 0,
@@ -550,6 +663,7 @@ test("state: a lock hold round-trips; a 1.1.0 file and invalid holds read as not
 		JSON.parse(
 			Model.serializeState(
 				{
+					sessionState: "idle",
 					phase: "break",
 					running: false,
 					endsAt: 0,
@@ -708,7 +822,7 @@ test("media: the break-end lock read clears the record when locked, resumes it o
 	assert.equal(Model.mediaOnBreakEnd(true, lockOff), "resume");
 });
 
-test("media record on restore: kept only while the break is still running or paused", () => {
+test("media record on restore: kept only while the break is still running", () => {
 	assert.equal(Model.keepMediaRecord("break", true), true);
 	assert.equal(Model.keepMediaRecord("break", false), false);
 	assert.equal(Model.keepMediaRecord("focus", true), false);
@@ -720,6 +834,7 @@ test("state: the media record round-trips; a 1.2.0 file and garbage read as empt
 	const now = 1_700_000_000_000;
 	const saved = Model.serializeState(
 		{
+			sessionState: "break",
 			phase: "break",
 			running: true,
 			endsAt: now + 3 * MIN,
@@ -731,7 +846,7 @@ test("state: the media record round-trips; a 1.2.0 file and garbage read as empt
 		},
 		now,
 	);
-	assert.equal(JSON.parse(saved).version, 2);
+	assert.equal(JSON.parse(saved).version, 3);
 	same(JSON.parse(saved).mediaPaused, [BRAVE]);
 	same(Model.parseState(saved, s, now).mediaPaused, [BRAVE]);
 	// written by 1.2.0: no mediaPaused field
@@ -755,6 +870,7 @@ test("state: the media record round-trips; a 1.2.0 file and garbage read as empt
 	// a state without a record serializes an empty one
 	const plain = Model.serializeState(
 		{
+			sessionState: "idle",
 			phase: "focus",
 			running: false,
 			endsAt: 0,
@@ -778,4 +894,162 @@ test("plainText neutralizes markup headed for shared sinks", () => {
 	assert.equal(Model.plainText(undefined), "");
 });
 
-console.log(`\n${passed} tests passed`);
+test("v3 distinguishes a manual pause and lock hold at full duration from Idle", () => {
+	const s = Model.normalizeSettings({ focusMinutes: 90 });
+	const now = 1_700_000_000_000;
+	for (const state of ["idle", "paused", "held"]) {
+		const raw = Model.serializeState(
+			{
+				sessionState: state,
+				endsAt: now + MIN, // Non-running state must not retain a deadline.
+				durationMs: 25 * MIN,
+				remainingMs: 25 * MIN,
+				completedFocus: 8,
+				mediaPaused: [BRAVE],
+			},
+			now,
+		);
+		const saved = JSON.parse(raw);
+		assert.equal(saved.version, 3);
+		assert.equal(saved.sessionState, state);
+		assert.equal(saved.phase, "focus");
+		assert.equal(saved.running, false);
+		assert.equal(saved.lockHeld, state === "held");
+		const back = Model.parseState(raw, s, now);
+		assert.equal(back.sessionState, state);
+		assert.equal(back.remainingMs, (state === "idle" ? 90 : 25) * MIN);
+		assert.equal(back.durationMs, back.remainingMs);
+		assert.equal(back.endsAt, 0);
+		assert.equal(back.completedFocus, 8);
+		same(back.mediaPaused, []);
+	}
+});
+
+test("v2 stopped and paused breaks migrate to Idle without losing count or restarting media", () => {
+	const s = Model.normalizeSettings({ focusMinutes: 50 });
+	const now = 1_700_000_000_000;
+	for (const remainingMs of [0, MIN, 5 * MIN]) {
+		const old = JSON.stringify({
+			version: 2,
+			phase: "break",
+			running: false,
+			endsAt: now + MIN,
+			durationMs: 5 * MIN,
+			remainingMs,
+			completedFocus: 6,
+			lockHeld: true,
+			mediaPaused: [BRAVE],
+		});
+		same(Model.parseState(old, s, now), {
+			...Model.initialState(s),
+			completedFocus: 6,
+		});
+	}
+});
+
+test("v2 focus migration resolves equal or zero remaining as Idle, positive partial as paused, lock-held as held", () => {
+	const s = Model.normalizeSettings({ focusMinutes: 50 });
+	for (const [remainingMs, lockHeld, expected] of [
+		[25 * MIN, false, "idle"],
+		[0, false, "idle"],
+		[12 * MIN, false, "paused"],
+		[25 * MIN, true, "held"],
+		[12 * MIN, true, "held"],
+	]) {
+		const back = Model.parseState(
+			JSON.stringify({
+				version: 2,
+				phase: "focus",
+				running: false,
+				endsAt: 1,
+				durationMs: 25 * MIN,
+				remainingMs,
+				completedFocus: 5,
+				lockHeld,
+			}),
+			s,
+			1,
+		);
+		assert.equal(back.sessionState, expected);
+		assert.equal(back.endsAt, 0);
+		assert.equal(back.durationMs, (expected === "idle" ? 50 : 25) * MIN);
+		assert.equal(
+			back.remainingMs,
+			expected === "idle" ? 50 * MIN : remainingMs,
+		);
+		assert.equal(back.completedFocus, 5);
+	}
+});
+
+test("v3 running state round-trips and an expired break clears the startup media record", () => {
+	const s = Model.normalizeSettings({ focusMinutes: 50 });
+	const now = 1_700_000_000_000;
+	for (const state of ["focus", "break"]) {
+		const raw = Model.serializeState(
+			{
+				sessionState: state,
+				endsAt: now + MIN,
+				durationMs: 25 * MIN,
+				remainingMs: 5 * MIN,
+				completedFocus: 6,
+				mediaPaused: [BRAVE],
+			},
+			now,
+		);
+		const saved = JSON.parse(raw);
+		assert.equal(saved.phase, state);
+		assert.equal(saved.running, true);
+		assert.equal(saved.lockHeld, false);
+		const back = Model.parseState(raw, s, now);
+		assert.equal(back.sessionState, state);
+		assert.equal(back.running, true);
+		assert.equal(back.endsAt, now + MIN);
+		assert.equal(back.durationMs, 25 * MIN);
+		assert.equal(back.remainingMs, MIN);
+		same(back.mediaPaused, state === "break" ? [BRAVE] : []);
+		const expired = Model.parseState(raw, s, now + 2 * MIN);
+		assert.equal(expired.sessionState, state);
+		assert.equal(expired.running, true);
+		assert.equal(expired.remainingMs, 0);
+		same(expired.mediaPaused, []);
+	}
+});
+
+test("invalid v3 state or deadline falls back to idle; state discriminator defines legal phase and running flags", () => {
+	const s = Model.normalizeSettings({});
+	const now = 1_700_000_000_000;
+	const parse = (data) =>
+		Model.parseState(JSON.stringify({ version: 3, ...data }), s, now);
+	same(
+		parse({ sessionState: "pausedBreak", phase: "break" }),
+		Model.initialState(s),
+	);
+	same(parse({ sessionState: "break", endsAt: "soon" }), Model.initialState(s));
+	same(
+		parse({ sessionState: "focus", endsAt: now + 181 * MIN }),
+		Model.initialState(s),
+	);
+	const idle = parse({
+		sessionState: "idle",
+		phase: "break",
+		running: true,
+		lockHeld: true,
+		endsAt: now + MIN,
+		durationMs: 5 * MIN,
+		remainingMs: MIN,
+		completedFocus: 5,
+	});
+	assert.equal(idle.sessionState, "idle");
+	assert.equal(idle.phase, "focus");
+	assert.equal(idle.running, false);
+	assert.equal(idle.lockHeld, false);
+	assert.equal(idle.endsAt, 0);
+	assert.equal(idle.remainingMs, 25 * MIN);
+	assert.equal(idle.durationMs, 25 * MIN);
+	assert.equal(idle.completedFocus, 5);
+});
+
+console.log(`\n${passed} tests passed, ${failed} failed`);
+if (failed) {
+	process.exitCode = 1;
+}

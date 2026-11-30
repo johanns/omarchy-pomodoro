@@ -1,7 +1,7 @@
 # Spec 20261104-preset-durations-and-break-screen: Preset durations, break choice, and break screen
 
 Created: 2026-11-04
-Updated: 2026-11-04
+Updated: 2026-11-29
 
 Kind: feature
 Work item: [work.md](../work.md)
@@ -99,6 +99,10 @@ Context: Pomodoro plugin for the Omarchy shell (`jg.pomodoro`), published at htt
   - Q5 (owner, 2026-11-04): the break screen gains Pause, +5 min, and Stop. Stop replaces the
     earlier Skip action on the screen, since both end the break; the panel keeps its Skip
     button.
+  - Revised by owner, 2026-11-29 (chat and question dialog): AC6/AC12 and the Q5 action
+    semantics are superseded by the [session lifecycle spec](20261129-focus-and-break-session-lifecycle.md).
+    Breaks cannot pause; Stop ends the whole session and Skip starts the next phase.
+    Historical acceptance criteria and evidence remain as delivered.
 - Assumptions and unresolved questions:
   - Q5 detail (assumption): "Stop" means end the break now and leave the next focus session
     idle, the same outcome as the panel's Skip during a break. If Stop should instead hold the

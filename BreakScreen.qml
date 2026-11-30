@@ -6,18 +6,17 @@ import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
-// Full-screen break view, one per monitor, shown while a break runs or is
-// paused and the Break screen toggle is on. Its actions mirror the panel's
-// (Pause/Resume, Reset, Skip) with the same keys, plus +5 min. Esc or a
-// click on the backdrop hides it for the rest of the break; the service
-// owns that flag.
+// Full-screen view, one per monitor, shown while a break runs and the
+// Break screen toggle is on. Stop ends the session, Skip starts focus,
+// +5 min extends the break. Esc or a click on the backdrop hides the
+// overlay for the rest of the break; the service owns that flag.
 PanelWindow {
   id: win
 
   required property var modelData
   property var service: null
 
-  readonly property bool shown: service ? service.breakScreenShown === true : false
+  readonly property bool shown: service ? service.sessionState === "break" && service.breakScreenShown === true : false
   readonly property bool running: service ? service.running : false
   readonly property int remainingMs: service ? service.remainingMs : 0
   readonly property real progress: service ? service.progress : 0
@@ -36,8 +35,6 @@ PanelWindow {
 
   readonly property string clockText: localizeDigits(Model.formatClock(remainingMs))
   readonly property string resumeText: {
-    if (!running)
-      return strings.t("status.paused");
     const at = new Date(Date.now() + remainingMs);
     return strings.t("break.resumeAt").arg(at.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat));
   }
@@ -73,7 +70,7 @@ PanelWindow {
   // Backdrop click hides. The content block below swallows its own clicks.
   MouseArea {
     anchors.fill: parent
-    onClicked: if (win.service)
+    onClicked: if (win.service && win.shown)
       win.service.hideBreakScreen()
   }
 
@@ -82,16 +79,16 @@ PanelWindow {
     anchors.fill: parent
     focus: true
     Keys.onPressed: event => {
-      if (!win.service)
+      if (!win.service || !win.shown)
         return;
       if (event.key === Qt.Key_Escape) {
         win.service.hideBreakScreen();
         event.accepted = true;
       } else if (event.key === Qt.Key_Space) {
-        win.service.toggle();
+        win.service.stop();
         event.accepted = true;
       } else if (event.text === "r" || event.text === "R") {
-        win.service.reset();
+        win.service.stop();
         event.accepted = true;
       } else if (event.text === "s" || event.text === "S" || event.text === "n" || event.text === "N") {
         win.service.skip();
@@ -233,47 +230,36 @@ PanelWindow {
           spacing: Style.space(10)
 
           Button {
-            iconText: win.running ? "" : ""
-            text: (win.running ? strings.t("action.pause") : strings.t("action.resume")) + " · Space"
+            iconText: ""
+            text: strings.t("break.action.stop")
             foreground: win.fg
             fontFamily: win.fontFamily
             bordered: true
             horizontalPadding: Style.space(16)
             verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
-            onClicked: if (win.service)
-              win.service.toggle()
-          }
-          Button {
-            iconText: ""
-            text: strings.t("action.reset") + " · R"
-            foreground: win.fg
-            fontFamily: win.fontFamily
-            bordered: true
-            horizontalPadding: Style.space(16)
-            verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
-            onClicked: if (win.service)
-              win.service.reset()
+            onClicked: if (win.service && win.shown)
+              win.service.stop()
           }
           Button {
             iconText: ""
-            text: strings.t("action.skip") + " · S"
+            text: strings.t("break.action.skip")
             foreground: win.fg
             fontFamily: win.fontFamily
             bordered: true
             horizontalPadding: Style.space(16)
             verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
-            onClicked: if (win.service)
+            onClicked: if (win.service && win.shown)
               win.service.skip()
           }
           Button {
             iconText: ""
-            text: strings.t("action.extend") + " · E"
+            text: strings.t("break.action.extend")
             foreground: win.fg
             fontFamily: win.fontFamily
             bordered: true
             horizontalPadding: Style.space(16)
             verticalPadding: Style.spacing.controlPaddingY + Style.space(4)
-            onClicked: if (win.service)
+            onClicked: if (win.service && win.shown)
               win.service.extend()
           }
         }

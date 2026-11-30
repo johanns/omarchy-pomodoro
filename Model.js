@@ -2,6 +2,7 @@
 // same file runs under node for Model.test.js.
 
 const PHASES = ["focus", "break"];
+const SESSION_STATES = ["idle", "focus", "paused", "held", "break"];
 const FOCUS_PRESETS = [15, 25, 50, 90];
 const DEFAULT_FOCUS = 25;
 const BREAK_LENGTHS = { short: 5, long: 15 };
@@ -13,7 +14,7 @@ const EXTEND_MS = 5 * MINUTE_MS;
 const MAX_REMAINING_MS = 180 * MINUTE_MS;
 const MAX_COMPLETED = 100000;
 
-const STATE_VERSION = 2;
+const STATE_VERSION = 3;
 
 // Players are recorded by MPRIS bus name; a saved record holds at most
 // MAX_MEDIA of them.
@@ -154,9 +155,47 @@ function lockCheck(state, locked, settings) {
 const breakEndHolds = (locked, settings) =>
 	settings.pauseWhenLocked === true && locked === true;
 
-// Skip on a break starts the focus session that follows; Skip on focus
-// leaves the break it leads to idle.
-const skipStartsNext = (phase) => isBreak(phase);
+// State transitions are independent of the clock. The service supplies
+// remaining time, settings, effect ordering, and the break-end lock result.
+function nextSessionState(state, action) {
+	if (!SESSION_STATES.includes(state)) {
+		return "idle";
+	}
+	switch (action) {
+		case "start":
+			return state === "idle" || state === "paused" || state === "held"
+				? "focus"
+				: state;
+		case "pause":
+			return state === "focus" || state === "held" ? "paused" : state;
+		case "stop":
+		case "reset":
+			return "idle";
+		case "skip":
+			if (state === "focus" || state === "paused") {
+				return "break";
+			}
+			return state === "break" ? "focus" : state;
+		case "toggle":
+			if (state === "focus") {
+				return "paused";
+			}
+			return state === "break" ? "idle" : "focus";
+		case "expire":
+			if (state === "focus") {
+				return "break";
+			}
+			return state === "break" ? "focus" : state;
+		case "lock":
+			return state === "focus" ? "held" : state;
+		case "unlock":
+			return state === "held" ? "focus" : state;
+		case "disableLock":
+			return state === "held" ? "paused" : state;
+		default:
+			return state;
+	}
+}
 
 // The answer of `omarchy-shell lock isLocked`: true, false, or null when it
 // is neither.
@@ -187,15 +226,11 @@ function parseLockOverride(value) {
 	return null;
 }
 
-// A lock hold only applies to a focus phase that is not running.
-const validLockHeld = (phase, running, lockHeld) =>
-	lockHeld === true && phase === "focus" && running !== true;
-
-// The break screen shows while a break is running or paused, the toggle is
+// The break screen shows while a break is running, the toggle is
 // on, and the user has not hidden it for this break.
-const shouldShowBreakScreen = (phase, engaged, settings, hiddenForBreak) =>
+const shouldShowBreakScreen = (phase, running, settings, hiddenForBreak) =>
 	isBreak(phase) &&
-	engaged === true &&
+	running === true &&
 	settings.breakScreen === true &&
 	hiddenForBreak !== true;
 
@@ -284,10 +319,9 @@ function mediaOnBreakScreen(shown, settings, breakRanOut) {
 const mediaOnBreakEnd = (locked, settings) =>
 	breakEndHolds(locked, settings) ? "clear" : "resume";
 
-// A saved record means something only while its break is still running or
-// paused; a break that ended while the shell was down leaves the players
-// paused.
-const keepMediaRecord = (phase, engaged) => isBreak(phase) && engaged === true;
+// A saved record only survives a running break. A break that ended while
+// the shell was down leaves its players paused.
+const keepMediaRecord = (phase, running) => isBreak(phase) && running === true;
 
 // Seconds still to go, rounded up so the display never shows 00:00 while
 // time remains.
@@ -326,6 +360,7 @@ function fraction(remainingMs, durationMs) {
 
 // A fresh, idle state at the start of a focus session.
 const initialState = (settings) => ({
+	sessionState: "idle",
 	phase: "focus",
 	running: false,
 	endsAt: 0,
@@ -337,15 +372,21 @@ const initialState = (settings) => ({
 });
 
 function serializeState(state, now) {
+	const sessionState = SESSION_STATES.includes(state.sessionState)
+		? state.sessionState
+		: "idle";
+	const phase = sessionState === "break" ? "break" : "focus";
+	const running = sessionState === "focus" || sessionState === "break";
 	return JSON.stringify({
 		version: STATE_VERSION,
-		phase: state.phase,
-		running: state.running === true,
-		endsAt: state.running ? Math.round(state.endsAt) : 0,
+		sessionState,
+		phase,
+		running,
+		endsAt: running ? Math.round(state.endsAt) : 0,
 		durationMs: Math.round(state.durationMs),
 		remainingMs: Math.round(state.remainingMs),
 		completedFocus: state.completedFocus,
-		lockHeld: validLockHeld(state.phase, state.running, state.lockHeld),
+		lockHeld: sessionState === "held",
 		mediaPaused: validMediaPaused(state.mediaPaused),
 		savedAt: Math.round(now),
 	});
@@ -359,18 +400,32 @@ function migrateV1(data, settings) {
 			? "break"
 			: data.phase;
 	return Object.assign({}, data, {
-		version: STATE_VERSION,
+		version: 2,
 		phase: phase,
 		durationMs: isPhase(phase) ? phaseDurationMs(phase, settings) : 0,
 	});
 }
 
-// Restore a saved state, bounding every field. A running timer keeps its
-// absolute end time, so time spent with the shell down still counts; a
-// timer whose end has already passed comes back with zero remaining, and
-// the service completes it on its first tick. Remaining time is bounded by
-// the longest allowed phase rather than the current settings, because the
-// service restores before the widget has pushed them.
+// The old shape cannot distinguish an untouched focus phase from a focus
+// paused at its full duration. Only a recorded lock hold takes precedence.
+// A stopped break is no longer a legal state.
+function legacySessionState(data, durationMs, remainingMs) {
+	if (data.running === true) {
+		return data.phase;
+	}
+	if (data.phase === "break") {
+		return "idle";
+	}
+	if (data.lockHeld === true) {
+		return "held";
+	}
+	return remainingMs > 0 && remainingMs !== durationMs ? "paused" : "idle";
+}
+
+// Restore a saved state, bounding all time and count fields. A running timer
+// retains its absolute deadline, including one that expired while the shell
+// was down. Before the service settles that expiry, discard any old media
+// record: a break that ended during downtime must not resume playback.
 function parseState(raw, settings, now) {
 	const fresh = initialState(settings);
 	let data;
@@ -385,27 +440,46 @@ function parseState(raw, settings, now) {
 	if (data.version === 1) {
 		data = migrateV1(data, settings);
 	}
-	if (data.version !== STATE_VERSION) {
+	const legacy = data.version === 2;
+	if (
+		legacy
+			? !isPhase(data.phase)
+			: data.version !== STATE_VERSION ||
+				!SESSION_STATES.includes(data.sessionState)
+	) {
 		return fresh;
 	}
-	if (!isPhase(data.phase)) {
+	const phase = legacy
+		? data.phase
+		: data.sessionState === "break"
+			? "break"
+			: "focus";
+	const durationMs =
+		clampMs(data.durationMs, MAX_REMAINING_MS) ||
+		phaseDurationMs(phase, settings);
+	const remainingMs = clampMs(data.remainingMs, MAX_REMAINING_MS);
+	const sessionState = legacy
+		? legacySessionState(data, durationMs, remainingMs)
+		: data.sessionState;
+	const completedFocus = clampInt(data.completedFocus, 0, MAX_COMPLETED, 0);
+	if (sessionState === "idle") {
+		fresh.completedFocus = completedFocus;
 		return fresh;
 	}
-	const durationMs = clampMs(data.durationMs, MAX_REMAINING_MS);
+
+	const running = sessionState === "focus" || sessionState === "break";
 	const state = {
-		phase: data.phase,
-		running: data.running === true,
+		sessionState,
+		phase,
+		running,
 		endsAt: 0,
-		durationMs:
-			durationMs > 0 ? durationMs : phaseDurationMs(data.phase, settings),
-		remainingMs: clampMs(data.remainingMs, MAX_REMAINING_MS),
-		completedFocus: clampInt(data.completedFocus, 0, MAX_COMPLETED, 0),
-		// Files from 1.1.0 have no lockHeld field and read as not held.
-		lockHeld: validLockHeld(data.phase, data.running === true, data.lockHeld),
-		// Files from 1.2.0 have no mediaPaused field and read as empty.
-		mediaPaused: validMediaPaused(data.mediaPaused),
+		durationMs,
+		remainingMs,
+		completedFocus,
+		lockHeld: sessionState === "held",
+		mediaPaused: [],
 	};
-	if (state.running) {
+	if (running) {
 		const endsAt = Number(data.endsAt);
 		if (
 			!Number.isFinite(endsAt) ||
@@ -416,10 +490,21 @@ function parseState(raw, settings, now) {
 		}
 		state.endsAt = endsAt;
 		state.remainingMs = clampMs(endsAt - now, MAX_REMAINING_MS);
+		if (sessionState === "break" && state.remainingMs > 0) {
+			state.mediaPaused = validMediaPaused(data.mediaPaused);
+		}
+	} else if (state.remainingMs === 0) {
+		// Legacy held states could have been saved at zero; they previously
+		// resumed at full duration. A v3 pause/hold at zero is invalid.
+		if (legacy && sessionState === "held") {
+			state.remainingMs = state.durationMs;
+		} else {
+			return fresh;
+		}
 	}
-	// A phase never has more left than it lasts: a version 1 file, or one
-	// saved under a longer preset, keeps its remaining time and grows the
-	// duration to match, so paused and progress stay meaningful.
+	// A phase never has more left than it lasts. Legacy files with a longer
+	// preset keep their time, as do an inconsistent but bounded duration and
+	// remaining time.
 	state.durationMs = Math.max(state.durationMs, state.remainingMs);
 	return state;
 }

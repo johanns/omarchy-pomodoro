@@ -10,6 +10,11 @@ assume knowledge of Omarchy. Where it says "the reference", it means the Omarchy
 
 Product context: `docs/lusona/product.md`.
 
+Parity note (2026-11-29): the accepted [Omarchy session lifecycle specification](../lusona/specs/20261129-focus-and-break-session-lifecycle.md)
+revises the timer transitions, Stop/Skip, permitted break actions and saved-state semantics.
+This macOS document describes the older snapshot; reconcile the port's behavior and test
+vectors with the new specification before implementing the revised lifecycle on macOS.
+
 ## 1. Summary
 
 - A menu bar item shows the current phase and the time left. Clicking it opens a panel.

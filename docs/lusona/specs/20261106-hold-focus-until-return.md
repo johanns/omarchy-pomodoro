@@ -1,7 +1,7 @@
 # Spec 20261106-hold-focus-until-return: Pause focus while the session is locked; Skip on a break starts focus
 
 Created: 2026-11-06
-Updated: 2026-11-07
+Updated: 2026-11-29
 
 Kind: feature
 Work item: [work.md](../work.md)
@@ -106,6 +106,12 @@ leaves focus idle) this change amends. Product context: [product.md](../product.
   - Owner, 2026-11-06: Skip on a break starts the next focus session automatically. This
     reverses the previous spec's Q5 detail ("Stop ... leave the next focus session idle")
     and the README text "Skip ends the break and leaves the next focus session ready".
+  - Revised by owner, 2026-11-29 (chat and question dialog): AC11's Stop alias is superseded;
+    Stop ends the whole session and returns to ready focus. Skip on a running break still
+    starts focus. The [session lifecycle spec](20261129-focus-and-break-session-lifecycle.md)
+    also revises AC4/AC7 (a lock hold is distinguishable from idle; Skip is unavailable while
+    held) and changes Skip from focus to start the break immediately. Historical acceptance
+    and evidence below remain unchanged.
   - TDD: targeted (owner, 2026-11-06, question dialog).
   - Owner, 2026-11-07: review finding D2 accepted as a limitation; suspend during a running
     focus session left as is (suspended time counts against focus); change accepted for push.

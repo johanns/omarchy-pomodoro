@@ -4,10 +4,9 @@
 	"status.ready": "Ready",
 	"status.running": "Running",
 	"status.paused": "Paused",
-	"action.start": "Start",
+	"action.start": "Start focus",
 	"action.pause": "Pause",
 	"action.resume": "Resume",
-	"action.reset": "Reset",
 	"action.skip": "Skip",
 	"action.extend": "+5 min",
 	"sessions.done": {
@@ -39,5 +38,16 @@
 	"tooltip.idle": "Pomodoro: %1 ready",
 	"tooltip.running": "Pomodoro: %1, %2 left",
 	"tooltip.paused": "Pomodoro: %1 paused, %2 left",
-	"hint.keys": "Space start/pause · R reset · S skip"
+	"status.held": "Held by lock",
+	"action.stop": "Stop",
+	"action.resetCount": "Reset count",
+	"tooltip.held": "Pomodoro: focus held by lock, %1 left",
+	"break.action.stop": "Stop · Space",
+	"break.action.skip": "Skip · S",
+	"break.action.extend": "+5 min · E",
+	"hint.keys.idle": "Space start focus",
+	"hint.keys.focus": "Space pause · R stop · S skip",
+	"hint.keys.paused": "Space resume · R stop · S skip",
+	"hint.keys.held": "Space resume · R stop",
+	"hint.keys.break": "Space stop · S skip · E extend"
 }

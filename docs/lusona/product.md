@@ -61,6 +61,11 @@ Status: draft
 
 ## Decisions and open questions
 
+- Accepted behavior revision (owner, 2026-11-29, chat and question dialog): the
+  [session lifecycle spec](specs/20261129-focus-and-break-session-lifecycle.md) defines the
+  next Omarchy behavior and future parity reference. A new session starts only in focus;
+  only focus pauses; Stop returns to idle focus; Skip starts the next phase. The macOS
+  specification below is an older parity snapshot and needs reconciliation before porting.
 - Accepted decisions and brief rationale (owner, 2026-11-04):
   - Swift with SwiftUI and AppKit, prescribed in the spec, so an agent can start building.
   - Mac App Store distribution: sandboxed, no CLI or shell IPC; keyboard control through
@@ -85,8 +90,9 @@ Status: draft
   extension, settings normalization, and state (de)serialization; a single service or
   controller owns the one running timer; views read it. Each machine owns its own state
   file and settings.
-- Interfaces and constraints: the state JSON shape (`version: 2`) and the test vectors are
-  shared contracts between the two ports so that behavior stays equal.
+- Interfaces and constraints: state JSON version 3 explicitly records the session state; versions 1 and 2
+  remain readable on Omarchy. The transition rules and test vectors are the
+  parity reference for the macOS port.
 - Architecture decision records: none yet.
 - Proposals or unresolved questions: none.
 

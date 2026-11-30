@@ -14,7 +14,7 @@
 	},
 	"barWidget": {
 		"displayName": "Pomodoro",
-		"description": "Focus and break countdown with presets, start, pause, reset and skip.",
+		"description": "Focus and break sessions with presets, focus pause, stop and skip.",
 		"category": "Time",
 		"aliases": ["timer", "focus timer", "tomato"],
 		"allowMultiple": false,

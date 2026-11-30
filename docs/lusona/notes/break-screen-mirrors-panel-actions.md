@@ -22,6 +22,10 @@ by the decision below for the break screen's action row.
     `Model.shouldShowBreakScreen`).
 - Rejected in the same dialog: a Skip that starts the next phase running, and a Stop that
   returns to a ready focus session from any phase. The owner chose to mirror the panel instead.
+- Revised by owner, 2026-11-29 (chat and question dialog): superseded the decision to
+  pause breaks and alias Stop to Skip. The [session lifecycle spec](../specs/20261129-focus-and-break-session-lifecycle.md)
+  owns the replacement behavior: Stop returns to ready focus from any active phase.
+  The historical implementation below remains unchanged until delivery of that change.
 - TDD: `none`, selected by the owner in the question dialog, 2026-11-05. The change is in QML
   with no automated test harness; `Model.js` is unchanged.
 

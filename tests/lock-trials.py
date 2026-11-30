@@ -34,9 +34,7 @@ def check(name, **expected):
 
 def focus_running():
     ipc("simulateLock", "unlocked")
-    s = status()
-    if s["phase"] == "break": ipc("skip")       # starts focus
-    else: ipc("reset"); ipc("start")
+    ipc("stop"); ipc("start")
     s = status()
     assert s["phase"] == "focus" and s["running"], s
 
@@ -90,12 +88,26 @@ check("AC7 Reset on held focus, then unlocked check", phase="focus", running=Fal
 # AC11: Skip on a running break starts focus; count unchanged
 break_running(); count = status()["completedFocus"]; ipc("skip")
 check("AC11 Skip on running break starts focus", phase="focus", running=True, completedFocus=count)
-# AC11: Stop on a paused break starts focus
-break_running(); ipc("pause"); ipc("stop")
-check("AC11 Stop on paused break starts focus", phase="focus", running=True)
-# AC11: Skip on focus leaves the break idle
-focus_running(); ipc("skip")
-check("AC11 Skip on focus leaves break idle", phase="break", running=False)
+
+# A break cannot pause; Stop always ends the session.
+break_running(); count = status()["completedFocus"]; ipc("pause")
+check("Pause on break does nothing", sessionState="break", running=True)
+ipc("stop")
+check("Stop on break ends session", sessionState="idle", phase="focus", running=False, completedFocus=count)
+ipc("skip"); ipc("extend"); ipc("finishPhase")
+check("Idle cannot become a break", sessionState="idle", phase="focus", running=False)
+ipc("toggleTimer")
+check("Idle primary action starts focus", sessionState="focus", running=True)
+# Skip on focus starts a break without counting a completion.
+focus_running(); count = status()["completedFocus"]; ipc("skip")
+check("Skip on focus starts break", sessionState="break", running=True, completedFocus=count)
+ipc("toggleTimer")
+check("Break primary action stops session", sessionState="idle", running=False, phase="focus")
+# Stop during a held focus invalidates automatic resume.
+break_running(); ipc("simulateLock", "locked"); ipc("finishPhase")
+check("Break expires into hold", sessionState="held", lockHeld=True)
+ipc("stop"); ipc("simulateLock", "unlocked"); ipc("checkLock")
+check("Stop while held prevents automatic resume", sessionState="idle", running=False, lockHeld=False)
 
 ipc("simulateLock", "off")
 print(f"\n{failures} failed")

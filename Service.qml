@@ -24,8 +24,9 @@ Item {
 
   // Plain initial values: restore() and onCfgChanged assign these; they are
   // not bindings on cfg.
-  property string phase: "focus"
-  property bool running: false
+  property string sessionState: "idle"
+  readonly property string phase: sessionState === "break" ? "break" : "focus"
+  readonly property bool running: sessionState === "focus" || sessionState === "break"
   property double endsAt: 0
   property int durationMs: 25 * 60000
   property int remainingMs: 25 * 60000
@@ -33,10 +34,7 @@ Item {
   property bool restored: false
   // Esc or Hide on the break screen keeps it away for the rest of the break.
   property bool breakScreenHidden: false
-  // The current focus phase is paused or held because the session is
-  // locked; a lock check that finds the session unlocked continues it. Any
-  // manual Start, Pause, Skip or Reset clears it.
-  property bool lockHeld: false
+  readonly property bool lockHeld: sessionState === "held"
   // Bumped by every saved state change. A lock read remembers the value it
   // was started under, and its answer is ignored once the state has moved on.
   property int stateEpoch: 0
@@ -47,9 +45,9 @@ Item {
   // Bus names of the media players this plugin paused when the break screen
   // appeared; they resume when it goes away. Saved with the timer state.
   property var mediaPaused: []
-  // The break ran out with "Pause when locked" on: the break-end lock read
-  // decides whether the recorded players resume (unlocked) or are dropped.
-  property bool mediaAwaitsLock: false
+  // Each expired break awaiting its lock result owns a separate record.
+  // Neither a late answer nor a new overlay can overwrite another record.
+  property var pendingMedia: ({})
   // False until a few seconds after restore(): the bar widget pushes the
   // settings and Quickshell loads each player's properties (CanPlay,
   // PlaybackStatus) only after the service starts, and a resume before that
@@ -68,10 +66,10 @@ Item {
   // it into one for Model.js.
   readonly property var mediaPlayers: Mpris.players ? Array.prototype.slice.call(Mpris.players.values) : []
 
-  readonly property bool paused: !running && remainingMs < durationMs
-  readonly property bool engaged: running || paused
+  readonly property bool paused: sessionState === "paused" || sessionState === "held"
+  readonly property bool engaged: sessionState !== "idle"
   readonly property real progress: Model.fraction(remainingMs, durationMs)
-  readonly property bool breakScreenShown: Model.shouldShowBreakScreen(phase, engaged, cfg, breakScreenHidden)
+  readonly property bool breakScreenShown: Model.shouldShowBreakScreen(phase, running, cfg, breakScreenHidden)
 
   readonly property string chimePath: "/usr/share/sounds/freedesktop/stereo/complete.oga"
 
@@ -81,104 +79,96 @@ Item {
   }
 
   function start() {
-    if (running)
-      return;
-    if (remainingMs <= 0)
-      remainingMs = durationMs;
-    endsAt = Date.now() + remainingMs;
-    running = true;
-    lockHeld = false;
-    persist();
+    transition("start");
   }
 
-  // Pause on a session the lock holds hands it back to the owner: it stays
-  // stopped, and unlocking no longer continues it.
   function pause() {
-    if (!running) {
-      if (lockHeld) {
-        lockHeld = false;
-        persist();
-      }
-      return;
-    }
-    remainingMs = Math.max(0, Math.round(endsAt - Date.now()));
-    running = false;
-    endsAt = 0;
-    lockHeld = false;
-    persist();
+    transition("pause");
   }
 
   function toggle() {
-    if (running)
-      pause();
+    // Resolve the gesture before checking the deadline: Stop on a break
+    // remains Stop even if the break expires just before the click.
+    if (sessionState === "break")
+      stop();
     else
-      start();
+      transition("toggle");
   }
 
-  // Back to the start of the current phase at its configured length, stopped.
-  // Reset on a focus phase that is already at its start has nothing else to
-  // undo, so it clears the session count.
   function reset() {
-    const atStart = !engaged && phase === "focus";
-    running = false;
-    endsAt = 0;
-    durationMs = Model.phaseDurationMs(phase, cfg);
-    remainingMs = durationMs;
-    if (atStart)
-      completedFocus = 0;
-    lockHeld = false;
-    persist();
+    stop();
   }
 
   function resetCount() {
     completedFocus = 0;
-    persist();
+    saveState();
   }
 
-  // Straight to the next phase without finishing this one. A skipped focus
-  // session does not count. Skip on a break starts the next focus session;
-  // Skip on focus leaves the break idle.
   function skip() {
-    const skipped = phase;
-    const next = Model.advance(phase, completedFocus);
-    enterPhase(next.phase, skipped === "focus" ? completedFocus : next.completedFocus);
-    if (Model.skipStartsNext(skipped))
-      start();
+    transition("skip");
   }
 
-  // Kept for the `stop` IPC method that earlier versions documented; the
-  // same as skip.
   function stop() {
-    skip();
+    transition("stop");
   }
 
-  // Five more minutes on the current phase, bounded by the model.
+  // A command arriving after a deadline settles that completion first.
+  // Except for Stop, it must not act on the newly entered phase.
+  function settleDeadline(now) {
+    if (!running || endsAt > now)
+      return false;
+    complete(now);
+    return true;
+  }
+
+  function transition(action) {
+    const now = Date.now();
+    if (settleDeadline(now) && action !== "stop")
+      return;
+    const next = Model.nextSessionState(sessionState, action);
+    if (next !== sessionState)
+      enterSessionState(next, now);
+  }
+
+  // A new phase or Idle takes its configured preset. A focus pause, hold,
+  // or resume preserves its active duration and exact remaining time.
+  function enterSessionState(next, now) {
+    const previous = sessionState;
+    const fresh = previous === "idle" || previous === "break" || next === "break" || next === "idle";
+    if (fresh) {
+      durationMs = Model.phaseDurationMs(next === "break" ? "break" : "focus", cfg);
+      remainingMs = durationMs;
+      breakScreenHidden = false;
+    } else if (running) {
+      remainingMs = Math.max(0, Math.round(endsAt - now));
+    }
+    endsAt = next === "focus" || next === "break" ? now + remainingMs : 0;
+    // A fresh break must run its own media sync even if the deferred
+    // visibility callbacks for two consecutive breaks coalesce.
+    if (next === "break")
+      mediaShown = false;
+    sessionState = next;
+    persist();
+    if (next === "break")
+      syncMedia();
+  }
+
   function extend() {
-    const current = running ? Math.max(0, Math.round(endsAt - Date.now())) : remainingMs;
-    const next = Model.extend(current, durationMs);
+    const now = Date.now();
+    if (settleDeadline(now) || sessionState !== "break")
+      return;
+    const next = Model.extend(Math.max(0, Math.round(endsAt - now)), durationMs);
     if (!next)
       return;
     durationMs = next.durationMs;
     remainingMs = next.remainingMs;
-    if (running)
-      endsAt = Date.now() + next.remainingMs;
+    endsAt = now + next.remainingMs;
     persist();
   }
 
   function hideBreakScreen() {
-    breakScreenHidden = true;
-  }
-
-  function enterPhase(nextPhase, nextCompleted) {
-    phase = nextPhase;
-    completedFocus = nextCompleted;
-    endsAt = 0;
-    running = false;
-    breakScreenHidden = false;
-    lockHeld = false;
-    durationMs = Model.phaseDurationMs(nextPhase, cfg);
-    remainingMs = durationMs;
-    persist();
+    if (sessionState === "break")
+      breakScreenHidden = true;
   }
 
   // The break screen is the trigger, not the break: a playing video under it
@@ -190,14 +180,10 @@ Item {
 
   function applyMedia() {
     const shown = breakScreenShown;
-    if (shown === mediaShown)
+    if (shown === mediaShown && (shown || mediaPaused.length === 0))
       return;
     mediaShown = shown;
-    // A new break screen takes over a record still waiting for an earlier
-    // break-end lock read; that read no longer decides anything.
-    if (shown)
-      mediaAwaitsLock = false;
-    const action = Model.mediaOnBreakScreen(shown, cfg, mediaAwaitsLock);
+    const action = Model.mediaOnBreakScreen(shown, cfg, false);
     if (action === "pause")
       pauseMedia();
     else if (action === "resume")
@@ -207,8 +193,14 @@ Item {
   // Only players that fit in the record are paused, so every paused player
   // can be resumed.
   function pauseMedia() {
-    const merged = Model.mergeMediaPaused(mediaPaused, Model.playersToPause(mediaPlayers));
-    const names = merged.filter(n => mediaPaused.indexOf(n) === -1);
+    const playing = Model.playersToPause(mediaPlayers);
+    // Reserve slots for earlier breaks whose lock answers have not
+    // arrived. Otherwise a later break could fill the bounded record and
+    // lose ownership of players we still owe a resume decision.
+    const reserved = Object.values(pendingMedia).reduce((names, record) => Model.mergeMediaPaused(names, record), mediaPaused);
+    const eligible = Model.mergeMediaPaused(reserved, playing);
+    const names = playing.filter(name => eligible.includes(name));
+    const merged = Model.mergeMediaPaused(mediaPaused, names);
     if (names.length === 0)
       return;
     for (const p of mediaPlayers) {
@@ -230,7 +222,13 @@ Item {
   function resumeMedia() {
     if (!mediaReady || mediaPaused.length === 0)
       return;
-    const players = Model.playersToResume(mediaPaused, mediaPlayers);
+    resumeRecorded(mediaPaused);
+    mediaPaused = [];
+    saveState();
+  }
+
+  function resumeRecorded(recorded) {
+    const players = Model.playersToResume(recorded, mediaPlayers);
     for (const p of players) {
       if (p.canPlay)
         p.play();
@@ -238,8 +236,6 @@ Item {
         p.togglePlaying();
     }
     console.log("jg.pomodoro: resumed media " + players.map(p => p.dbusName).join(", "));
-    mediaPaused = [];
-    saveState();
   }
 
   function clearMedia() {
@@ -253,37 +249,31 @@ Item {
   function tick() {
     if (!running)
       return;
-    const left = Math.round(endsAt - Date.now());
-    if (left > 0) {
-      remainingMs = left;
-      return;
-    }
-    remainingMs = 0;
-    complete();
+    const now = Date.now();
+    if (!settleDeadline(now))
+      remainingMs = Math.round(endsAt - now);
   }
 
-  // A finished phase hands straight over: the break begins as the focus
-  // session ends, and the next focus session as the break ends. With "Pause
-  // when locked" on, the end of a break reads the lock state first: the
-  // last periodic check may be up to a minute old, and after a resume from
-  // suspend no check has run yet. The focus session is marked held while
-  // the read is out, so a shell restart in between keeps the hold.
-  function complete() {
+  // Natural expiry is the only transition that counts a focus period.
+  // A break-end lock read holds the next focus while its answer is pending.
+  function complete(now) {
+    if (!running)
+      return;
     const finished = phase;
-    const next = Model.advance(phase, completedFocus);
+    const next = Model.advance(finished, completedFocus);
     if (cfg.notify)
       notifyCompleted(finished, next.phase);
     if (Model.shouldChime(cfg))
       chime();
-    if (Model.isBreak(finished))
-      mediaAwaitsLock = cfg.pauseWhenLocked;
-    enterPhase(next.phase, next.completedFocus);
-    if (Model.isBreak(finished) && cfg.pauseWhenLocked) {
-      lockHeld = true;
-      persist();
+    completedFocus = next.completedFocus;
+    const readLock = finished === "break" && cfg.pauseWhenLocked;
+    const recorded = readLock ? mediaPaused : [];
+    if (readLock)
+      mediaPaused = [];
+    enterSessionState(readLock ? "held" : Model.nextSessionState(sessionState, "expire"), now);
+    if (readLock) {
+      pendingMedia[stateEpoch] = recorded;
       breakEndRead.read(stateEpoch);
-    } else {
-      start();
     }
   }
 
@@ -298,19 +288,24 @@ Item {
     return locked;
   }
 
-  // The media decision does not depend on the epoch: whatever the owner did
-  // since, the read still says whether the break ended on the lock screen.
+  // Timer and media have separate epochs: a manual focus action invalidates
+  // automatic resume, but the same break's media still needs its decision.
   function handleBreakEndRead(epoch, locked) {
-    const holds = Model.breakEndHolds(locked, cfg);
-    if (epoch === stateEpoch && !holds)
-      start();
-    if (!mediaAwaitsLock)
+    if (epoch === stateEpoch && lockHeld && !Model.breakEndHolds(locked, cfg))
+      transition("unlock");
+    const recorded = pendingMedia[epoch];
+    delete pendingMedia[epoch];
+    if (!recorded || recorded.length === 0 || locked)
       return;
-    mediaAwaitsLock = false;
-    if (Model.mediaOnBreakEnd(locked, cfg) === "clear")
-      clearMedia();
-    else
-      resumeMedia();
+    // The lock policy was selected at expiry, not when its answer arrives.
+    // If a new overlay is already up, defer playback until that overlay
+    // closes; otherwise resume only the earlier break's eligible players.
+    if (breakScreenShown || !mediaReady) {
+      mediaPaused = Model.mergeMediaPaused(mediaPaused, recorded);
+      saveState();
+    } else {
+      resumeRecorded(recorded.filter(name => !mediaPaused.includes(name)));
+    }
   }
 
   function handleLockCheck(epoch, locked) {
@@ -323,13 +318,10 @@ Item {
       lockHeld: lockHeld,
       remainingMs: left
     }, locked, cfg);
-    if (action === "pause") {
-      pause();
-      lockHeld = true;
-      persist();
-    } else if (action === "resume") {
-      start();
-    }
+    if (action === "pause")
+      transition("lock");
+    else if (action === "resume")
+      transition("unlock");
   }
 
   // Test hooks behind the IPC methods simulateLock, checkLock and
@@ -346,8 +338,8 @@ Item {
 
   // The current phase ends now, as if its countdown had reached zero.
   function finishPhase() {
-    remainingMs = 0;
-    complete();
+    if (running)
+      complete(Date.now());
   }
 
   function notifyCompleted(finished, nextPhase) {
@@ -367,6 +359,7 @@ Item {
 
   function statusText() {
     return JSON.stringify({
+      sessionState: sessionState,
       phase: phase,
       running: running,
       paused: paused,
@@ -397,6 +390,7 @@ Item {
     if (!restored)
       return;
     stateFile.setText(Model.serializeState({
+      sessionState: sessionState,
       phase: phase,
       running: running,
       endsAt: endsAt,
@@ -410,20 +404,20 @@ Item {
 
   function restore(raw) {
     const state = Model.parseState(raw, cfg, Date.now());
-    phase = state.phase;
     completedFocus = state.completedFocus;
-    running = state.running;
     endsAt = state.endsAt;
     durationMs = state.durationMs;
     remainingMs = state.remainingMs;
-    lockHeld = state.lockHeld;
     mediaPaused = state.mediaPaused;
+    sessionState = state.sessionState;
     restored = true;
-    if (running)
-      tick();
-    // A break that ended while the shell was down leaves its players paused.
-    if (!Model.keepMediaRecord(phase, engaged))
+    if (lockHeld && !cfg.pauseWhenLocked)
+      transition("disableLock");
+    // Let the initial settings push arrive before settling an overdue phase.
+    if (!Model.keepMediaRecord(phase, running))
       clearMedia();
+    if (settingsPushed && running)
+      tick();
     mediaStartup.start();
     // A hold carried over a restart waits for the first periodic check, a
     // minute in: during shell startup the lock service may not answer yet,
@@ -431,18 +425,15 @@ Item {
     // early "false" would start focus on the lock screen.
   }
 
-  // A length chosen while the phase sits untouched at its start takes effect
-  // at once; a session under way or paused keeps its time. Turning "Pause
-  // when locked" off leaves a held session stopped for the owner to start.
+  // A preset change affects Idle immediately, never an active phase.
   onCfgChanged: {
-    if (!cfg.pauseWhenLocked && lockHeld) {
-      lockHeld = false;
-      persist();
-    }
+    if (!cfg.pauseWhenLocked && lockHeld)
+      transition("disableLock");
     if (engaged)
       return;
-    durationMs = Model.phaseDurationMs(phase, cfg);
+    durationMs = Model.phaseDurationMs("focus", cfg);
     remainingMs = durationMs;
+    saveState();
   }
 
   onBreakScreenShownChanged: syncMedia()
@@ -455,6 +446,8 @@ Item {
 
   onSettingsChanged: {
     settingsPushed = true;
+    if (restored && running)
+      Qt.callLater(tick);
     startMedia();
   }
 
@@ -472,7 +465,7 @@ Item {
 
   Timer {
     interval: 1000
-    running: root.running
+    running: root.restored && root.settingsPushed && root.running
     repeat: true
     onTriggered: root.tick()
   }
@@ -489,12 +482,11 @@ Item {
 
   // One read of `omarchy-shell lock isLocked`. The shell does not publish
   // its lock service to plugins, so its IPC answer is the lock state.
-  // `answered` carries the epoch of the latest request and the parsed state;
-  // a read that cannot start, fails, or prints anything but true or false
-  // answers unlocked. A request while a read is out joins that read: its
-  // answer is at most a moment older than a new one would be.
+  // Each answer retains the epoch of the read that produced it. A later
+  // request waits for a fresh read instead of relabeling an earlier answer.
   component LockRead: Process {
     property int epoch: 0
+    property var pendingEpochs: []
     // Counts reads, so a late "stopped running" from one read cannot end
     // the next.
     property int generation: 0
@@ -507,9 +499,12 @@ Item {
         Qt.callLater(() => answered(forEpoch, simulated));
         return;
       }
-      epoch = forEpoch;
-      if (!done)
+      if (!done) {
+        if (epoch !== forEpoch && !pendingEpochs.includes(forEpoch))
+          pendingEpochs.push(forEpoch);
         return;
+      }
+      epoch = forEpoch;
       generation += 1;
       done = false;
       running = true;
@@ -519,7 +514,10 @@ Item {
       if (done || forGeneration !== generation)
         return;
       done = true;
+      const queued = pendingEpochs.shift();
       answered(epoch, root.lockAnswer(out.text, exitCode));
+      if (queued !== undefined)
+        Qt.callLater(() => read(queued));
     }
 
     command: ["omarchy-shell", "lock", "isLocked"]

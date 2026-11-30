@@ -38,31 +38,36 @@ Requires Omarchy with the Quickshell shell (`omarchy-shell`).
 The timer lives in the service, not the widget, because the bar builds one
 widget per monitor. Runtime state is saved to
 `~/.local/state/omarchy/pomodoro.json` and restored on shell start, so a
-running session survives `omarchy restart shell`.
+running session survives `omarchy restart shell`. State version 3 distinguishes idle,
+manual pause (including at full duration), and lock hold. Versions 1 and 2 remain
+readable: an old stopped/paused break restores to idle focus with the count preserved
+and no media autoplay. An old full-duration stopped focus without a lock hold restores
+to idle; the older format cannot distinguish it from an immediate pause.
 
 ## Bar widget
 
 - Left click: open or close the panel
-- Right click: start or pause
-- Middle click: skip to the next phase
+- Right click: Start focus, Pause, Resume, or Stop (during a break)
+- Middle click: skip to the next phase while focusing, paused, or on a break
 - Horizontal bar: glyph plus `mm:ss`. Vertical bar: glyph with minutes left under it
 
-Reset returns to the start of the current phase at its configured length. Pressing
-Reset on a focus phase that is already at its start clears the session count.
+Idle always shows Start focus, never Start break. Stop ends the entire session and
+returns to idle focus at the selected preset. Reset count is a separate panel action;
+Stop preserves the number of naturally completed focus periods.
 
 ## Panel keys
 
-Space start/pause, R reset, S or N skip, Esc close, j/k or arrows move between rows,
-h/l move along a row of chips, Enter or Space activates the chip, button, or toggle.
+Space or Enter activates the primary action before navigating, or the selected
+control after navigating. R stops, S or N skips, E extends a running break, Esc closes.
+Use j/k or arrows to move between rows and h/l to move within a row.
 
 ## Break screen
 
 With the Break screen toggle on, every monitor shows the break countdown while a
-break runs or is paused: the phase, the time left, a Pac-Man progress row, and
-the panel's buttons with the same keys: Pause/Resume (Space), Reset (R), Skip (S or
-N), plus +5 min (E). Esc or a click on the backdrop hides it for the rest of that
-break. Skip ends the break and starts the next focus session. Reset restarts the
-break at its full length, stopped, which also removes the screen.
+break runs: the phase, time left, a Pac-Man progress row, and Stop (Space or R),
+Skip (S or N), and +5 min (E). Breaks cannot be paused. Esc or a click on the
+backdrop hides the screen for the rest of that break without stopping the countdown.
+Skip starts the next focus period; Stop ends the whole session.
 
 ## Chime
 
@@ -74,9 +79,10 @@ session ends. A missing player or file is logged and otherwise ignored. Test it 
 ## Phase changes
 
 A finished focus session starts its break at once, and a finished break starts the
-next focus session at once. Skip on a break also starts the next focus session; Skip
-on a focus session leaves the break that follows ready but stopped. Pause and Reset
-remain manual.
+next focus session at once (unless held by the lock). Skip starts the next phase
+immediately without counting a completion; Stop ends the session. Pause and Resume
+apply only to focus. +5 min applies only to a running break and is capped at 180
+minutes remaining. Changes to presets affect the next phase, not an active phase.
 
 ## Pause when locked
 
@@ -87,17 +93,19 @@ focus session runs or is held. It does not watch mouse or keyboard activity.
 - A running focus session pauses at the first check that finds the session locked.
   Up to a minute of locked time can count against it.
 - A break that ends while the session is locked leaves the next focus session at its
-  full length, stopped. The break end reads the lock state at that moment, so this
+  full length, held by the lock. The break end reads the lock state at that moment, so this
   also covers a break that ran out during a suspend. Breaks keep running while locked.
 - The first check after you unlock continues the paused session or starts the held
   one, up to a minute after you log in.
-- Start, Pause, Skip or Reset on a paused or held session hands it back to you: it is
-  no longer continued on unlock. Turning the toggle off does the same.
+- Start or Resume continues held focus; Pause converts the hold into a manual pause.
+  Stop (or legacy Reset) ends the session, including any pending lock-driven resume.
+  Turning the toggle off during a hold leaves a manual pause.
 - If the lock state cannot be read, the plugin logs a warning and treats the session
   as unlocked.
 
 `status` reports the toggle as `pauseWhenLocked` and a session paused or held by the
-lock as `lockHeld`.
+lock as `lockHeld`. The explicit `sessionState` is one of `idle`, `focus`,
+`paused`, `held`, or `break`.
 
 ### Testing without locking the screen
 
@@ -108,7 +116,7 @@ omarchy-shell jg.pomodoro simulateLock locked    # every lock read answers "lock
 omarchy-shell jg.pomodoro simulateLock unlocked  # every lock read answers "unlocked"
 omarchy-shell jg.pomodoro simulateLock off       # read the real lock state again
 omarchy-shell jg.pomodoro checkLock              # run the once-a-minute check now
-omarchy-shell jg.pomodoro finishPhase            # end the current phase as if it ran out
+omarchy-shell jg.pomodoro finishPhase            # complete a running phase as if it ran out
 ```
 
 The simulated state is not saved; a shell restart returns to the real lock state.
@@ -125,7 +133,7 @@ It needs the Break screen toggle on as well; without the break screen nothing is
 paused.
 
 When the break screen goes away, the players the plugin paused resume. That covers
-the break running out, Esc or a click on the backdrop, Skip, Reset, and turning the
+the break running out, Esc or a click on the backdrop, Skip, Stop (or legacy Reset), and turning the
 Break screen toggle off. A player you started again yourself, or one that has quit,
 is left alone. Players the plugin did not pause are never touched.
 
@@ -138,7 +146,7 @@ break still resumes them when the break screen goes away. If the break ended whi
 the shell was down, they stay paused. For three seconds after the shell starts,
 media is left alone while the player list and settings load. A player that starts
 while the break screen is already up is not paused. Players are recorded by bus
-name; after a reboot during a paused break, a player that registers the same name
+name; after a reboot during a running break, a player that registers the same name
 (for example Spotify) is resumed when that break screen goes away.
 
 `status` reports the toggle as `pauseMedia` and the paused players' bus names as
@@ -147,13 +155,13 @@ name; after a reboot during a paused break, a player that registers the same nam
 ## IPC
 
 ```
-omarchy-shell jg.pomodoro toggleTimer   # start or pause
+omarchy-shell jg.pomodoro toggleTimer   # start focus, pause, resume, or stop break
 omarchy-shell jg.pomodoro start
 omarchy-shell jg.pomodoro pause
-omarchy-shell jg.pomodoro reset         # back to the start of the phase
-omarchy-shell jg.pomodoro skip          # next phase; on a break, starts focus
-omarchy-shell jg.pomodoro stop          # same as skip
-omarchy-shell jg.pomodoro extend        # five more minutes, up to 180 left
+omarchy-shell jg.pomodoro reset         # legacy alias for Stop; preserves count
+omarchy-shell jg.pomodoro skip          # start next phase; no effect while idle or held
+omarchy-shell jg.pomodoro stop          # end session; idle focus
+omarchy-shell jg.pomodoro extend        # running break: five more minutes, up to 180 left
 omarchy-shell jg.pomodoro hideBreakScreen
 omarchy-shell jg.pomodoro resetCount    # focus sessions done back to 0
 omarchy-shell jg.pomodoro chime         # play the chime now
@@ -161,7 +169,7 @@ omarchy-shell jg.pomodoro toggle        # open or close the panel
 omarchy-shell jg.pomodoro status        # JSON
 omarchy-shell jg.pomodoro simulateLock locked|unlocked|off  # testing, see above
 omarchy-shell jg.pomodoro checkLock     # testing: run the lock check now
-omarchy-shell jg.pomodoro finishPhase   # testing: end the current phase now
+omarchy-shell jg.pomodoro finishPhase   # testing: complete the running phase now
 ```
 
 For a Hyprland keybinding in `~/.config/hypr/bindings.lua`, use the command string
@@ -169,7 +177,7 @@ directly. The `ipc = "target.method"` form splits at the first dot and does not
 work with a dotted plugin id.
 
 ```lua
-o.bind("SUPER ALT, P", "omarchy-shell jg.pomodoro toggleTimer", "Pomodoro start/pause")
+o.bind("SUPER ALT, P", "omarchy-shell jg.pomodoro toggleTimer", "Pomodoro timer action")
 ```
 
 ## Settings
@@ -198,15 +206,19 @@ and the Qt 6 QML tools from `qt6-declarative`, which Omarchy already installs. T
 `qmlformat` and `qmllint` on `PATH` may be the Qt 5 versions from
 `qt5-declarative`; the scripts call the Qt 6 ones in `/usr/lib/qt6/bin`.
 
-| Command              | What it does                                                                  |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `npm test`           | Runs the logic tests in `Model.test.js` under node                            |
-| `npm run format:js`  | Formats JS, JSON and HTML with Biome                                          |
-| `npm run lint:js`    | Lints JS, JSON and HTML with Biome and applies its safe fixes                 |
-| `npm run format:qml` | Formats the QML files in place with qmlformat                                 |
-| `npm run lint:qml`   | Lints the QML files with qmllint against the shell's `qs.Commons` and `qs.Ui` |
+| Command                           | What it does                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------- |
+| `npm test`                        | Runs the model, service transition and UI contract tests under Node           |
+| `python3 tests/service-trials.py` | Runs real QML service/restoration trials in an isolated offscreen shell       |
+| `npm run format:js`               | Formats JS, JSON and HTML with Biome                                          |
+| `npm run lint:js`                 | Lints JS, JSON and HTML with Biome and applies its safe fixes                 |
+| `npm run format:qml`              | Formats the QML files in place with qmlformat                                 |
+| `npm run lint:qml`                | Lints the QML files with qmllint against the shell's `qs.Commons` and `qs.Ui` |
 
 Before a commit, `npx biome check .` reports no errors and `npm test` passes.
+Validate deployable files with `omarchy plugin validate .` from a clean checkout;
+the validator rejects symlinks in ignored development directories such as
+`node_modules` and `.qml-imports`.
 
 Code standards:
 
