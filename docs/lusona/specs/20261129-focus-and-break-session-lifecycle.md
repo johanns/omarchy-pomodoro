@@ -4,7 +4,7 @@ Created: 2026-11-29
 Updated: 2026-11-29
 
 Kind: bug fix / behavior change
-Work item: [work.md](../work.md)
+Work item: [completed history](../history/2026-11-week-05.md#2026-11-29--focus-and-break-session-lifecycle)
 Context: [product](../product.md), [investigation](../notes/focus-and-break-session-lifecycle.md).
 
 ## Agreement
@@ -244,24 +244,28 @@ focus expiration or a Skip from Focusing/Focus paused can enter Break.
 - [Isolated QML/Wayland and IPC trials](../evidence/2026-11-29-session-lifecycle/README.md):
   17 offscreen QML + 9 actual Wayland UI + 20 actual IPC checks passed. Captures
   inspected. No live user state or playback modified; real lock and media effects
-  were simulated. Real Hyprland multi-monitor placement and live playback remain
-  for owner acceptance.
+  were simulated. Real Hyprland multi-monitor placement and live playback were not
+  directly verified; the owner accepted the delivered behavior in chat.
 - Plugin validation passes on a clean deployable source tree; the direct working-tree
   command fails because pre-existing ignored development directories contain symlinks
   (node_modules/.bin/biome and .qml-imports/qs). The validator rejects any symlink in
   a plugin directory; do not remove the development environment to pass the check.
-- No outstanding independent review finding. No push or publication.
+- No outstanding independent review finding. Local implementation commit `102a322`;
+  no push or publication.
+- Live migration verified after that commit: before restart, the old plugin reported
+  idle break at 05:00 with count 9. Backed up the state to
+  `/tmp/pomodoro-before-session-lifecycle.PozcTL`, restarted the shell, and checked
+  `omarchy-shell jg.pomodoro status`: `sessionState=idle`, `phase=focus`,
+  `running=false`, remaining/duration 25:00, count 9. No test commands changed
+  the user's live countdown or playback.
 
 ## Current handoff
 
 - Authorized work: implementation of the accepted lifecycle, strict TDD, 2026-11-29
   user `lusona:implement` invocation.
-- Completed: AC1–AC16 implementation and automated/simulated verification.
-- Human acceptance: pending. The user's shell was not restarted and the live timer
-  was not altered by trials.
-- Try it: after restarting the shell if necessary, open the panel while idle: only
-  Start focus is offered. Start, Pause, Resume, Skip to a break, then Stop: Idle
-  displays Start focus at the chosen preset, count unchanged by the manual actions.
-  Skip on break instead starts focus immediately. Check actual playback and overlay
-  on the user's displays if enabled.
-- Next action: owner acceptance of the revised behavior, followed by closeout.
+- Completed: AC1–AC16 implementation and automated/simulated verification; actual
+  live migration preserved the user's nine completed focus periods.
+- Human acceptance: accepted by the owner in chat ("accept"), 2026-11-29.
+- Delivery: local implementation commit `102a322`; loaded on the user's desktop.
+  No push or publication authorized.
+- Next action: none for this change.

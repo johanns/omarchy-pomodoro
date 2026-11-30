@@ -36,3 +36,12 @@ D-Bus session bus was deliberately absent; media playback decisions were exercis
 using deterministic player doubles in the service tests. Real Hyprland/multi-monitor
 placement and live playback were not observed. The temporary compositor and shell
 were stopped at the end of each trial.
+
+## Live migration after local commit
+
+Before reload, the running plugin reported a stopped break at 05:00 with 9
+completed focus periods. The state file was copied to
+`/tmp/pomodoro-before-session-lifecycle.PozcTL` before `omarchy restart shell`.
+After restart, read-only IPC status reported Idle (focus, not running) at 25:00,
+the selected focus preset, with count 9. The live timer was not started and
+no playback test ran on the user's desktop.
