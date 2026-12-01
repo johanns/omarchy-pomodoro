@@ -489,7 +489,7 @@ test("settings explain when completion, lock and media behavior apply", () => {
 		[
 			"pauseMedia",
 			"Pause media on break screen",
-			"Requires Show break screen. Pause playing media when it appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
+			"Pause playing media when the break screen appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
 		],
 	]) {
 		assert.equal(strings[`setting.${key}`], label);

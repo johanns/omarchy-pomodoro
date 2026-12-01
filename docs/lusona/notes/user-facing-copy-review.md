@@ -90,6 +90,19 @@ conditions.
   keyboard navigation and scrolling/fit at 720p and normal heights, preserving
   current actions and styling. User authorization required.
 
+### Revision after grouping the break screen settings
+
+- Owner feedback: the "Requires Show break screen" sentence is redundant now
+  that the media control is visibly nested and disabled when the parent is off.
+  Approved in chat on 2026-11-30.
+- Replacement: **Pause playing media when the break screen appears; resume those
+  players when it closes, except if a break ends while locked and Pause focus when
+  locked is on.** The former wording in the approved table records the original
+  decision, superseded by this revision.
+- Updated the catalog, manifest label and existing exact-copy test. Targeted
+  red 21/22 UI checks then green 22/22; full suite 79/79 and Biome passed.
+  No QML, model, behavior, or settings changes.
+
 ## Current handoff
 
 - Completed: copy changes and requested visual checks; 720p panel limitation

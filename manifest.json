@@ -68,7 +68,7 @@
 			{
 				"key": "pauseMedia",
 				"type": "boolean",
-				"label": "Requires Show break screen. Pause playing media when it appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
+				"label": "Pause playing media when the break screen appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
 				"defaultValue": false
 			}
 		]

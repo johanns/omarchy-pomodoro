@@ -30,7 +30,7 @@
 	"setting.pauseWhenLocked": "Pause focus when locked",
 	"setting.pauseWhenLocked.description": "Pause focus while locked and resume after unlock (checked every minute). Breaks continue; if a break ends while locked, focus waits.",
 	"setting.pauseMedia": "Pause media on break screen",
-	"setting.pauseMedia.description": "Requires Show break screen. Pause playing media when it appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
+	"setting.pauseMedia.description": "Pause playing media when the break screen appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
 	"notify.focusDone.title": "Focus complete",
 	"notify.focusDone.body": "Time for a %1-minute break.",
 	"notify.breakDone.title": "Break complete",
