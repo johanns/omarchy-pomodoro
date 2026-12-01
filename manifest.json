@@ -5,7 +5,7 @@
 	"version": "1.3.0",
 	"author": "Johanns Gregorian",
 	"license": "MIT",
-	"description": "A Pomodoro timer for the Omarchy shell: focus and break countdowns in the bar, a control panel with one-tap presets, and a notification, chime, or full-screen break view when a session ends.",
+	"description": "A Pomodoro timer for the Omarchy shell: alternating focus and break countdowns in the bar, a control panel with duration presets, notifications and chimes on completion, and an optional full-screen break view.",
 	"kinds": ["service", "bar-widget"],
 	"keepLoaded": true,
 	"entryPoints": {
@@ -14,7 +14,7 @@
 	},
 	"barWidget": {
 		"displayName": "Pomodoro",
-		"description": "Focus and break sessions with presets, focus pause, stop and skip.",
+		"description": "Alternate focus and breaks, with duration presets and controls to pause focus, stop the session or skip a period.",
 		"category": "Time",
 		"aliases": ["timer", "focus timer", "tomato"],
 		"allowMultiple": false,
@@ -32,43 +32,43 @@
 			{
 				"key": "focusMinutes",
 				"type": "number",
-				"label": "Focus session length in minutes: 15, 25, 50 or 90",
+				"label": "Focus duration in minutes: 15, 25, 50 or 90",
 				"defaultValue": 25
 			},
 			{
 				"key": "breakLength",
 				"type": "string",
-				"label": "Break length: short (5 min) or long (15 min)",
+				"label": "Break duration: short (5 min) or long (15 min)",
 				"defaultValue": "short"
 			},
 			{
 				"key": "notify",
 				"type": "boolean",
-				"label": "Send a desktop notification when a session ends",
+				"label": "Send a desktop notification when focus or break time runs out.",
 				"defaultValue": true
 			},
 			{
 				"key": "chime",
 				"type": "boolean",
-				"label": "Play a short sound when a session ends",
+				"label": "Play a short sound when focus or break time runs out.",
 				"defaultValue": false
 			},
 			{
 				"key": "breakScreen",
 				"type": "boolean",
-				"label": "Cover every monitor with a break view during breaks",
+				"label": "Show a full-screen countdown on every monitor during breaks.",
 				"defaultValue": false
 			},
 			{
 				"key": "pauseWhenLocked",
 				"type": "boolean",
-				"label": "Pause focus while the session is locked, checked every minute",
+				"label": "Pause focus while locked and resume after unlock (checked every minute). Breaks continue; if a break ends while locked, focus waits.",
 				"defaultValue": true
 			},
 			{
 				"key": "pauseMedia",
 				"type": "boolean",
-				"label": "Pause playing media while the break screen is up",
+				"label": "Requires Show break screen. Pause playing media when it appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
 				"defaultValue": false
 			}
 		]

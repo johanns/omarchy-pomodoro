@@ -2,11 +2,13 @@
 
 Plugin id: `jg.pomodoro`. A focus/break countdown in the bar with a control panel.
 
-Focus sessions of 15, 25, 50 or 90 minutes, breaks of 5 (short) or 15 (long)
+Focus periods of 15, 25, 50 or 90 minutes and breaks of 5 (short) or 15 (long)
 minutes, picked with one tap in the panel. Each finished phase starts the next one.
-When a session ends the plugin can send a desktop notification, play a chime, and
-cover every monitor with a break screen, pausing any media that plays under it.
-While the session is locked, focus time pauses.
+A session continues until you choose Stop.
+When focus or break time runs out, the plugin can send a desktop notification or
+play a chime. It can show a countdown on every monitor during breaks and optionally
+pause playing media while the break screen is visible.
+With lock pausing enabled, focus pauses while the screen is locked; breaks continue.
 
 ## Install
 
@@ -29,7 +31,7 @@ Requires Omarchy with the Quickshell shell (`omarchy-shell`).
 | `BreakScreen.qml`      | Full-screen break view, one window per monitor, driven by the service                               |
 | `Model.js`             | Pure logic: settings bounds, phase order, formatting, state (de)serialization                       |
 | `Model.test.js`        | `npm test` runs the logic tests                                                                     |
-| `tests/lock-trials.py` | Runs the "Pause when locked" cases against the live shell through the test IPC methods              |
+| `tests/lock-trials.py` | Runs the "Pause focus when locked" cases against the live shell through the test IPC methods        |
 | `i18n/en.json`         | Strings. Add `<code>.json` per Omarchy language code                                                |
 | `package.json`         | Development scripts and the Biome dev dependency; not needed to run the plugin                      |
 | `biome.json`           | Biome format and lint rules for JS, JSON and HTML                                                   |
@@ -63,39 +65,41 @@ Use j/k or arrows to move between rows and h/l to move within a row.
 
 ## Break screen
 
-With the Break screen toggle on, every monitor shows the break countdown while a
+With the **Show break screen** toggle on, every monitor shows the break countdown while a
 break runs: the phase, time left, a Pac-Man progress row, and Stop (Space or R),
 Skip (S or N), and +5 min (E). Breaks cannot be paused. Esc or a click on the
 backdrop hides the screen for the rest of that break without stopping the countdown.
 Skip starts the next focus period; Stop ends the whole session.
 
-## Chime
+## Completion alerts
 
-With the Chime toggle on, the system sound
+With **Notify on completion** on, the plugin sends a desktop notification when focus
+or break time runs out. With **Chime on completion** on, the system sound
 `/usr/share/sounds/freedesktop/stereo/complete.oga` plays through `pw-play` when a
-session ends. A missing player or file is logged and otherwise ignored. Test it with
+focus period or break finishes. Stop and Skip do not themselves send a completion
+notification or play the chime. A missing player or file is logged and otherwise ignored. Test it with
 `omarchy-shell jg.pomodoro chime`.
 
 ## Phase changes
 
-A finished focus session starts its break at once, and a finished break starts the
-next focus session at once (unless held by the lock). Skip starts the next phase
+A finished focus period starts its break at once, and a finished break starts the
+next focus period at once (unless waiting for unlock). Skip starts the next phase
 immediately without counting a completion; Stop ends the session. Pause and Resume
 apply only to focus. +5 min applies only to a running break and is capped at 180
 minutes remaining. Changes to presets affect the next phase, not an active phase.
 
-## Pause when locked
+## Pause focus when locked
 
-With the Pause when locked toggle on (the default), the plugin asks the shell
+With the **Pause focus when locked** toggle on (the default), the plugin asks the shell
 whether the session is locked (`omarchy-shell lock isLocked`) once a minute while a
-focus session runs or is held. It does not watch mouse or keyboard activity.
+focus period runs or is held. It does not watch mouse or keyboard activity.
 
-- A running focus session pauses at the first check that finds the session locked.
+- A running focus period pauses at the first check that finds the session locked.
   Up to a minute of locked time can count against it.
-- A break that ends while the session is locked leaves the next focus session at its
+- A break that ends while the session is locked leaves the next focus period at its
   full length, held by the lock. The break end reads the lock state at that moment, so this
   also covers a break that ran out during a suspend. Breaks keep running while locked.
-- The first check after you unlock continues the paused session or starts the held
+- The first check after you unlock continues the paused focus period or starts the held
   one, up to a minute after you log in.
 - Start or Resume continues held focus; Pause converts the hold into a manual pause.
   Stop (or legacy Reset) ends the session, including any pending lock-driven resume.
@@ -122,22 +126,22 @@ omarchy-shell jg.pomodoro finishPhase            # complete a running phase as i
 The simulated state is not saved; a shell restart returns to the real lock state.
 `status` reports it as `simulatedLock`. `python3 tests/lock-trials.py` runs every
 case through these methods and reports pass or fail; it changes the live timer and
-saves the state file first. Turn Pause media off before running it, or it pauses
+saves the state file first. Turn **Pause media on break screen** off before running it, or it pauses
 your media, and the locked case leaves it paused.
 
-## Pause media
+## Pause media on break screen
 
-With the Pause media toggle on, every media player that is playing (any MPRIS
-player: browsers, Spotify, mpv, and so on) pauses when the break screen appears.
-It needs the Break screen toggle on as well; without the break screen nothing is
+With **Pause media on break screen** on, supported media players that are playing
+(MPRIS players such as browsers, Spotify and mpv) pause when the break screen appears.
+It needs **Show break screen** on as well; without the break screen nothing is
 paused.
 
 When the break screen goes away, the players the plugin paused resume. That covers
 the break running out, Esc or a click on the backdrop, Skip, Stop (or legacy Reset), and turning the
-Break screen toggle off. A player you started again yourself, or one that has quit,
+Show break screen toggle off. A player you started again yourself, or one that has quit,
 is left alone. Players the plugin did not pause are never touched.
 
-With "Pause when locked" on, a break that runs out while the session is locked
+With **Pause focus when locked** on, a break that runs out while the session is locked
 resumes nothing: the players stay paused for you to start. Unlocking does not
 resume them either.
 
@@ -163,7 +167,7 @@ omarchy-shell jg.pomodoro skip          # start next phase; no effect while idle
 omarchy-shell jg.pomodoro stop          # end session; idle focus
 omarchy-shell jg.pomodoro extend        # running break: five more minutes, up to 180 left
 omarchy-shell jg.pomodoro hideBreakScreen
-omarchy-shell jg.pomodoro resetCount    # focus sessions done back to 0
+omarchy-shell jg.pomodoro resetCount    # completed focus periods back to 0
 omarchy-shell jg.pomodoro chime         # play the chime now
 omarchy-shell jg.pomodoro toggle        # open or close the panel
 omarchy-shell jg.pomodoro status        # JSON

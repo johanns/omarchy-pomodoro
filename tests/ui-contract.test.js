@@ -365,3 +365,140 @@ test("countdown localization converts only ASCII digits using the current format
 		assert.equal(context.localizeDigits("01:23"), "01:23");
 	}
 });
+
+test("settings explain when completion, lock and media behavior apply", () => {
+	for (const [key, label, description] of [
+		[
+			"notify",
+			"Notify on completion",
+			"Send a desktop notification when focus or break time runs out.",
+		],
+		[
+			"chime",
+			"Chime on completion",
+			"Play a short sound when focus or break time runs out.",
+		],
+		[
+			"breakScreen",
+			"Show break screen",
+			"Show a full-screen countdown on every monitor during breaks.",
+		],
+		[
+			"pauseWhenLocked",
+			"Pause focus when locked",
+			"Pause focus while locked and resume after unlock (checked every minute). Breaks continue; if a break ends while locked, focus waits.",
+		],
+		[
+			"pauseMedia",
+			"Pause media on break screen",
+			"Requires Show break screen. Pause playing media when it appears; resume those players when it closes, except if a break ends while locked and Pause focus when locked is on.",
+		],
+	]) {
+		assert.equal(strings[`setting.${key}`], label);
+		assert.equal(strings[`setting.${key}.description`], description);
+	}
+});
+
+test("duration, held focus and completion copy distinguish periods from the whole session", () => {
+	for (const [key, expected] of Object.entries({
+		"section.focus": "Focus duration",
+		"section.break": "Break duration",
+		"focus.caption":
+			"Minutes per focus period. Changes apply to the next focus period.",
+		"status.held": "Waiting for unlock",
+		"tooltip.held": "Pomodoro: focus waiting for unlock, %1 left",
+		"break.resumeAt": "Break ends at %1",
+		"break.escHint":
+			"Esc or click the background to hide. The break keeps running.",
+		"notify.focusDone.title": "Focus complete",
+		"notify.focusDone.body": "Time for a %1-minute break.",
+		"notify.breakDone.title": "Break complete",
+		"notify.breakDone.body": "Next: %1 minutes of focus.",
+	})) {
+		assert.equal(strings[key], expected, key);
+	}
+	assert.deepEqual(strings["sessions.done"], {
+		one: "%1 focus period completed",
+		other: "%1 focus periods completed",
+	});
+});
+
+test("translations preserve their format placeholders and plural forms", () => {
+	const placeholderCounts = {};
+	for (const [key, value] of Object.entries(strings)) {
+		for (const [name, text] of typeof value === "string"
+			? [[key, value]]
+			: Object.entries(value).map(([form, text]) => [`${key}.${form}`, text])) {
+			const placeholders = text.match(/%\d+/g);
+			if (placeholders) {
+				placeholderCounts[name] = placeholders;
+			}
+		}
+	}
+	assert.deepEqual(placeholderCounts, {
+		"sessions.done.one": ["%1"],
+		"sessions.done.other": ["%1"],
+		"break.short": ["%1"],
+		"break.long": ["%1"],
+		"break.resumeAt": ["%1"],
+		"notify.focusDone.body": ["%1"],
+		"notify.breakDone.body": ["%1"],
+		"tooltip.idle": ["%1"],
+		"tooltip.running": ["%1", "%2"],
+		"tooltip.paused": ["%1", "%2"],
+		"tooltip.held": ["%1"],
+	});
+});
+
+test("timer action labels and keyboard hints stay unchanged", () => {
+	assert.deepEqual(
+		Object.fromEntries(
+			Object.entries(strings).filter(([key]) =>
+				/^(action\.|break\.action\.|hint\.keys\.)/.test(key),
+			),
+		),
+		{
+			"action.start": "Start focus",
+			"action.pause": "Pause",
+			"action.resume": "Resume",
+			"action.skip": "Skip",
+			"action.extend": "+5 min",
+			"action.stop": "Stop",
+			"action.resetCount": "Reset count",
+			"break.action.stop": "Stop · Space",
+			"break.action.skip": "Skip · S",
+			"break.action.extend": "+5 min · E",
+			"hint.keys.idle": "Space start focus",
+			"hint.keys.focus": "Space pause · R stop · S skip",
+			"hint.keys.paused": "Space resume · R stop · S skip",
+			"hint.keys.held": "Space resume · R stop",
+			"hint.keys.break": "Space stop · S skip · E extend",
+		},
+	);
+});
+
+test("manifest setting labels explain the behavior using the same copy as the panel", () => {
+	const manifest = JSON.parse(
+		fs.readFileSync(path.join(base, "manifest.json"), "utf8"),
+	);
+	const labels = Object.fromEntries(
+		manifest.barWidget.schema.map(({ key, label }) => [key, label]),
+	);
+	assert.equal(
+		labels.focusMinutes,
+		"Focus duration in minutes: 15, 25, 50 or 90",
+	);
+	assert.equal(
+		labels.breakLength,
+		"Break duration: short (5 min) or long (15 min)",
+	);
+	for (const key of [
+		"notify",
+		"chime",
+		"breakScreen",
+		"pauseWhenLocked",
+		"pauseMedia",
+	]) {
+		assert.equal(labels[key], strings[`setting.${key}.description`], key);
+	}
+});
