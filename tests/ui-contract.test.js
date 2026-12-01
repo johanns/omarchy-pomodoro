@@ -44,17 +44,18 @@ function panelContext(
 	col = 0,
 	row = "actions",
 	cursorActive = true,
+	settings = {},
 ) {
 	const calls = [];
 	const context = modelContext(
-		vm.createContext({ sessionState, col, row, cursorActive }),
+		vm.createContext({ sessionState, col, row, cursorActive, settings }),
 	);
 	vm.runInContext(
-		"this.cfg = Model.normalizeSettings({focusMinutes:50,breakLength:'long'});",
+		"this.cfg = Model.normalizeSettings({focusMinutes:50,breakLength:'long',...settings});",
 		context,
 	);
 	context.root = context;
-	for (const name of ["focusOptions", "breakOptions", "behaviorRows", "rows"]) {
+	for (const name of ["focusOptions", "breakOptions", "behaviorRows"]) {
 		context[name] = vm.runInContext(propertyExpression(panel, name), context);
 	}
 	for (const [name, action] of Object.entries({
@@ -71,6 +72,8 @@ function panelContext(
 	}
 	context.updateSetting = (key, value) => calls.push(["setting", key, value]);
 	for (const name of [
+		"settingEnabled",
+		"clampBehaviorCursor",
 		"actionsFor",
 		"activateTimerAction",
 		"clampActionCursor",
@@ -83,8 +86,18 @@ function panelContext(
 		vm.runInContext(qmlFunction(panel, name), context);
 	}
 	context.timerActionNames = context.actionsFor(sessionState);
+	Object.defineProperty(context, "rows", {
+		get: () => vm.runInContext(propertyExpression(panel, "rows"), context),
+	});
+	function setSettings(changes) {
+		context.cfg = { ...context.cfg, ...changes };
+		const handler = panel.match(/^ {2}onRowsChanged: (.+)$/m);
+		if (handler) {
+			vm.runInContext(handler[1], context);
+		}
+	}
 
-	return { context, calls };
+	return { context, calls, setSettings };
 }
 
 const actions = {
@@ -240,12 +253,14 @@ test("break overlay never exposes a phase pause, resume, or reset action", () =>
 });
 
 test("navigation preserves the rendered row order, selected preset landing and clamps", () => {
-	const { context: c } = panelContext("focus", 0, "actions", false);
+	const { context: c } = panelContext("focus", 0, "actions", false, {
+		breakScreen: true,
+	});
 	const behaviorRows = [
 		"notify",
 		"chime",
-		"breakScreen",
 		"pauseWhenLocked",
+		"breakScreen",
 		"pauseMedia",
 	];
 	assert.deepEqual(Array.from(c.rows), [
@@ -290,7 +305,9 @@ test("navigation preserves the rendered row order, selected preset landing and c
 });
 
 test("keyboard activation selects every preset and toggles every behavior setting", () => {
-	const { context: c, calls } = panelContext("focus");
+	const { context: c, calls } = panelContext("focus", 0, "actions", true, {
+		breakScreen: true,
+	});
 	for (const [row, key, values] of [
 		["focus", "focusMinutes", [15, 25, 50, 90]],
 		["break", "breakLength", ["short", "long"]],
@@ -304,14 +321,95 @@ test("keyboard activation selects every preset and toggles every behavior settin
 	for (const key of [
 		"notify",
 		"chime",
-		"breakScreen",
 		"pauseWhenLocked",
+		"breakScreen",
 		"pauseMedia",
 	]) {
 		c.placeCursor(key, 1);
 		c.activateCursor();
 		assert.deepEqual(calls.pop(), ["setting", key, !c.cfg[key]]);
 	}
+});
+
+test("disabled media remains visible but cannot receive the keyboard cursor", () => {
+	const { context: c } = panelContext("focus", 0, "breakScreen");
+	assert.equal(c.behaviorRows.at(-1), "pauseMedia");
+	assert.equal(c.rows.at(-1), "breakScreen");
+	assert.ok(c.rows.includes("pauseWhenLocked"));
+	c.moveCursor(0, 1);
+	assert.equal(c.row, "breakScreen");
+	c.placeCursor("pauseMedia", 0);
+	assert.equal(c.row, "breakScreen");
+	c.moveCursor(0, -1);
+	assert.equal(c.row, "pauseWhenLocked");
+});
+
+test("disabling the break screen relocates a selected media row without changing its preference", () => {
+	const {
+		context: c,
+		calls,
+		setSettings,
+	} = panelContext("focus", 0, "pauseMedia", true, {
+		breakScreen: true,
+		pauseMedia: true,
+	});
+	assert.equal(c.rows.at(-1), "pauseMedia");
+	setSettings({ breakScreen: false });
+	assert.deepEqual([c.row, c.col], ["breakScreen", 0]);
+	assert.equal(c.cfg.pauseMedia, true);
+	assert.deepEqual(calls, []);
+	setSettings({ breakScreen: true });
+	c.moveCursor(0, 1);
+	assert.equal(c.row, "pauseMedia");
+	c.activateCursor();
+	assert.deepEqual(calls, [["setting", "pauseMedia", false]]);
+});
+
+test("stale keyboard activation cannot toggle disabled media", () => {
+	const { context: c, calls } = panelContext("focus", 0, "pauseMedia");
+	c.activateCursor();
+	assert.deepEqual(calls, []);
+});
+
+test("media delegate is disabled when the break screen is off and stale mouse events cannot alter its preference", () => {
+	const { context: c, setSettings } = panelContext(
+		"focus",
+		0,
+		"breakScreen",
+		true,
+		{
+			breakScreen: true,
+			pauseMedia: true,
+		},
+	);
+	const delegate = panel.match(/Toggle \{(.*?)^ {12}\}/ms);
+	assert.ok(delegate, "behavior toggle delegate is absent");
+	const enabled = delegate[1].match(/^ {14}enabled: (.+)$/m);
+	assert.ok(enabled, "behavior toggle enable binding is absent");
+	const click = delegate[1].match(/^ {14}onClicked: (.+)$/m);
+	assert.ok(click, "behavior toggle click handler is absent");
+	c.moduleName = "jg.pomodoro";
+	vm.runInContext(qmlFunction(panel, "updateSetting"), c);
+	c.modelData = "breakScreen";
+	vm.runInContext(click[1], c);
+	assert.equal(c.settings.breakScreen, false);
+	assert.equal(c.settings.pauseMedia, true);
+	setSettings(c.settings);
+	c.modelData = "pauseMedia";
+	assert.equal(vm.runInContext(enabled[1], c), false);
+	vm.runInContext(click[1], c);
+	assert.equal(c.settings.pauseMedia, true);
+	c.modelData = "pauseWhenLocked";
+	assert.equal(vm.runInContext(enabled[1], c), true);
+	c.modelData = "breakScreen";
+	vm.runInContext(click[1], c);
+	assert.equal(c.settings.breakScreen, true);
+	assert.equal(c.settings.pauseMedia, true);
+	setSettings(c.settings);
+	c.modelData = "pauseMedia";
+	assert.equal(vm.runInContext(enabled[1], c), true);
+	vm.runInContext(click[1], c);
+	assert.equal(c.settings.pauseMedia, false);
 });
 
 test("irrelevant and unavailable shortcut input remains ignored", () => {
@@ -501,4 +599,17 @@ test("manifest setting labels explain the behavior using the same copy as the pa
 	]) {
 		assert.equal(labels[key], strings[`setting.${key}.description`], key);
 	}
+});
+
+test("manifest behavior settings follow the panel order", () => {
+	const { context } = panelContext("idle");
+	const manifest = JSON.parse(
+		fs.readFileSync(path.join(base, "manifest.json"), "utf8"),
+	);
+	assert.deepEqual(
+		manifest.barWidget.schema
+			.filter(({ type }) => type === "boolean")
+			.map(({ key }) => key),
+		Array.from(context.behaviorRows),
+	);
 });

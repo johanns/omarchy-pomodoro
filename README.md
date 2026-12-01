@@ -134,7 +134,9 @@ your media, and the locked case leaves it paused.
 With **Pause media on break screen** on, supported media players that are playing
 (MPRIS players such as browsers, Spotify and mpv) pause when the break screen appears.
 It needs **Show break screen** on as well; without the break screen nothing is
-paused.
+paused. The panel places the media toggle underneath Show break screen and disables
+it while the break screen is off, preserving the selected media preference for
+the next time the break screen is enabled.
 
 When the break screen goes away, the players the plugin paused resume. That covers
 the break running out, Esc or a click on the backdrop, Skip, Stop (or legacy Reset), and turning the
@@ -195,8 +197,8 @@ panel. Values outside the bounds are clamped.
 | `breakLength`     | `short` | `short` (5 min), `long` (15 min)                   |
 | `notify`          | true    |                                                    |
 | `chime`           | false   |                                                    |
-| `breakScreen`     | false   |                                                    |
 | `pauseWhenLocked` | true    |                                                    |
+| `breakScreen`     | false   |                                                    |
 | `pauseMedia`      | false   |                                                    |
 
 Keys from version 1.0 (`shortBreakMinutes`, `longBreakMinutes`,

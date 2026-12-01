@@ -54,16 +54,16 @@
 				"defaultValue": false
 			},
 			{
-				"key": "breakScreen",
-				"type": "boolean",
-				"label": "Show a full-screen countdown on every monitor during breaks.",
-				"defaultValue": false
-			},
-			{
 				"key": "pauseWhenLocked",
 				"type": "boolean",
 				"label": "Pause focus while locked and resume after unlock (checked every minute). Breaks continue; if a break ends while locked, focus waits.",
 				"defaultValue": true
+			},
+			{
+				"key": "breakScreen",
+				"type": "boolean",
+				"label": "Show a full-screen countdown on every monitor during breaks.",
+				"defaultValue": false
 			},
 			{
 				"key": "pauseMedia",

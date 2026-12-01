@@ -41,8 +41,8 @@ Panel {
   // Keyboard cursor: a row name and a column inside it. Rows run top to
   // bottom; Left/Right walks the chips of the actions, Focus and Break rows.
   readonly property var timerActionNames: actionsFor(sessionState)
-  readonly property var behaviorRows: ["notify", "chime", "breakScreen", "pauseWhenLocked", "pauseMedia"]
-  readonly property var rows: ["count", "actions", "focus", "break"].concat(behaviorRows)
+  readonly property var behaviorRows: ["notify", "chime", "pauseWhenLocked", "breakScreen", "pauseMedia"]
+  readonly property var rows: ["count", "actions", "focus", "break"].concat(behaviorRows.filter(key => settingEnabled(key)))
   property string row: "actions"
   property int col: 0
   property bool cursorActive: false
@@ -114,9 +114,15 @@ Panel {
       service.finishPhase();
   }
 
+  function settingEnabled(key) {
+    return key !== "pauseMedia" || cfg.breakScreen === true;
+  }
+
   // Writes carry only the keys this version knows, so obsolete ones from
   // version 1.0 drop out of the bar entry on the first change.
   function updateSetting(key, value) {
+    if (!settingEnabled(key))
+      return;
     const entry = {
       id: root.moduleName
     };
@@ -174,6 +180,13 @@ Panel {
       col = Math.max(0, Math.min(timerActionNames.length - 1, col));
   }
 
+  function clampBehaviorCursor() {
+    if (!settingEnabled(row)) {
+      row = "breakScreen";
+      col = 0;
+    }
+  }
+
   function rowWidth(rowName) {
     switch (rowName) {
     case "actions":
@@ -188,6 +201,8 @@ Panel {
   }
 
   function placeCursor(nextRow, nextCol) {
+    if (!settingEnabled(nextRow))
+      return;
     cursorActive = true;
     row = nextRow;
     col = Math.max(0, Math.min(rowWidth(nextRow) - 1, nextCol));
@@ -228,7 +243,7 @@ Panel {
       updateSetting("focusMinutes", focusOptions[col]);
     else if (row === "break")
       updateSetting("breakLength", breakOptions[col]);
-    else
+    else if (settingEnabled(row))
       updateSetting(row, !cfg[row]);
   }
 
@@ -237,6 +252,7 @@ Panel {
   }
 
   onTimerActionNamesChanged: clampActionCursor()
+  onRowsChanged: clampBehaviorCursor()
   onSettingsChanged: pushSettings()
   onServiceChanged: pushSettings()
   Component.onCompleted: pushSettings()
@@ -650,7 +666,10 @@ Panel {
 
             Toggle {
               required property string modelData
-              width: parent.width
+              anchors.right: parent.right
+              width: parent.width - (modelData === "pauseMedia" ? Style.space(12) : 0)
+              enabled: root.settingEnabled(modelData)
+              opacity: enabled ? 1 : 0.6
               label: strings.t("setting." + modelData)
               description: strings.t("setting." + modelData + ".description")
               foreground: root.bar.foreground
