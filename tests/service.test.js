@@ -12,6 +12,9 @@ const model = fs.readFileSync(path.join(root, "Model.js"), "utf8");
 const modelNames = [
 	"normalizeSettings",
 	"phaseDurationMs",
+	"phaseForSession",
+	"isRunningSession",
+	"isHeldSession",
 	"advance",
 	"extend",
 	"isBreak",
@@ -180,6 +183,33 @@ const cases = [];
 function test(name, fn) {
 	cases.push([name, fn]);
 }
+test("saved service state retains the v3 contract in all five states", () => {
+	for (const [target, phase, running, lockHeld, durationMs] of [
+		["idle", "focus", false, false, 25 * MIN],
+		["focus", "focus", true, false, 25 * MIN],
+		["paused", "focus", false, false, 25 * MIN],
+		["held", "focus", false, true, 25 * MIN],
+		["break", "break", true, false, 5 * MIN],
+	]) {
+		const f = setUp(target);
+		f.advance(1000);
+		f.c.saveState();
+		const expected = {
+			version: 3,
+			sessionState: target,
+			phase,
+			running,
+			endsAt: running ? 100000 + durationMs : 0,
+			durationMs,
+			remainingMs: running ? durationMs - 1000 : durationMs,
+			completedFocus: 4,
+			lockHeld,
+			mediaPaused: [],
+			savedAt: 101000,
+		};
+		assert.equal(f.writes.at(-1), `${JSON.stringify(expected)}\n`, target);
+	}
+});
 test("idle only starts full focus, invalid actions are no-ops", () => {
 	const f = fixture();
 	for (const a of [
@@ -354,18 +384,7 @@ test("settings changes never change active preset but idle uses new one", () => 
 });
 test("late media decision cannot affect a newer break", () => {
 	const f = fixture({ pauseMedia: true });
-	const p = {
-		dbusName: "org.mpris.MediaPlayer2.test",
-		isPlaying: true,
-		canPause: true,
-		canPlay: true,
-		pause() {
-			this.isPlaying = false;
-		},
-		play() {
-			this.isPlaying = true;
-		},
-	};
+	const p = player("test");
 	f.c.mediaPlayers = [p];
 	f.call("start");
 	f.call("skip");
@@ -386,18 +405,7 @@ test("late media decision cannot affect a newer break", () => {
 test("locked completion leaves paused media; normal Stop resumes only recorded players", () => {
 	for (const locked of [true, false]) {
 		const f = fixture({ pauseMedia: true });
-		const p = {
-			dbusName: "org.mpris.MediaPlayer2.test",
-			isPlaying: true,
-			canPause: true,
-			canPlay: true,
-			pause() {
-				this.isPlaying = false;
-			},
-			play() {
-				this.isPlaying = true;
-			},
-		};
+		const p = player("test");
 		f.c.mediaPlayers = [p];
 		f.call("start");
 		f.call("skip");
@@ -414,18 +422,7 @@ test("locked completion leaves paused media; normal Stop resumes only recorded p
 });
 test("break-end media policy is captured before lock setting changes", () => {
 	const f = fixture({ pauseMedia: true });
-	const p = {
-		dbusName: "org.mpris.MediaPlayer2.test",
-		isPlaying: true,
-		canPause: true,
-		canPlay: true,
-		pause() {
-			this.isPlaying = false;
-		},
-		play() {
-			this.isPlaying = true;
-		},
-	};
+	const p = player("test");
 	f.c.mediaPlayers = [p];
 	f.call("start");
 	f.call("skip");
@@ -439,18 +436,7 @@ test("break-end media policy is captured before lock setting changes", () => {
 });
 test("a newer break adopts recorded players without accepting old lock reply", () => {
 	const f = fixture({ pauseMedia: true });
-	const p = {
-		dbusName: "org.mpris.MediaPlayer2.test",
-		isPlaying: true,
-		canPause: true,
-		canPlay: true,
-		pause() {
-			this.isPlaying = false;
-		},
-		play() {
-			this.isPlaying = true;
-		},
-	};
+	const p = player("test");
 	f.c.mediaPlayers = [p];
 	f.call("start");
 	f.call("skip");
@@ -483,18 +469,7 @@ test("restoring a held focus while lock setting is off becomes a manual pause", 
 });
 test("older locked break must not cause playback on stopping a newer break", () => {
 	const f = fixture({ pauseMedia: true });
-	const p = {
-		dbusName: "org.mpris.MediaPlayer2.test",
-		isPlaying: true,
-		canPause: true,
-		canPlay: true,
-		pause() {
-			this.isPlaying = false;
-		},
-		play() {
-			this.isPlaying = true;
-		},
-	};
+	const p = player("test");
 	f.c.mediaPlayers = [p];
 	f.call("start");
 	f.call("skip");

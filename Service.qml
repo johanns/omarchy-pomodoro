@@ -25,8 +25,8 @@ Item {
   // Plain initial values: restore() and onCfgChanged assign these; they are
   // not bindings on cfg.
   property string sessionState: "idle"
-  readonly property string phase: sessionState === "break" ? "break" : "focus"
-  readonly property bool running: sessionState === "focus" || sessionState === "break"
+  readonly property string phase: Model.phaseForSession(sessionState)
+  readonly property bool running: Model.isRunningSession(sessionState)
   property double endsAt: 0
   property int durationMs: 25 * 60000
   property int remainingMs: 25 * 60000
@@ -34,7 +34,7 @@ Item {
   property bool restored: false
   // Esc or Hide on the break screen keeps it away for the rest of the break.
   property bool breakScreenHidden: false
-  readonly property bool lockHeld: sessionState === "held"
+  readonly property bool lockHeld: Model.isHeldSession(sessionState)
   // Bumped by every saved state change. A lock read remembers the value it
   // was started under, and its answer is ignored once the state has moved on.
   property int stateEpoch: 0
@@ -66,7 +66,7 @@ Item {
   // it into one for Model.js.
   readonly property var mediaPlayers: Mpris.players ? Array.prototype.slice.call(Mpris.players.values) : []
 
-  readonly property bool paused: sessionState === "paused" || sessionState === "held"
+  readonly property bool paused: sessionState === "paused" || Model.isHeldSession(sessionState)
   readonly property bool engaged: sessionState !== "idle"
   readonly property real progress: Model.fraction(remainingMs, durationMs)
   readonly property bool breakScreenShown: Model.shouldShowBreakScreen(phase, running, cfg, breakScreenHidden)
@@ -136,13 +136,13 @@ Item {
     const previous = sessionState;
     const fresh = previous === "idle" || previous === "break" || next === "break" || next === "idle";
     if (fresh) {
-      durationMs = Model.phaseDurationMs(next === "break" ? "break" : "focus", cfg);
+      durationMs = Model.phaseDurationMs(Model.phaseForSession(next), cfg);
       remainingMs = durationMs;
       breakScreenHidden = false;
     } else if (running) {
       remainingMs = Math.max(0, Math.round(endsAt - now));
     }
-    endsAt = next === "focus" || next === "break" ? now + remainingMs : 0;
+    endsAt = Model.isRunningSession(next) ? now + remainingMs : 0;
     // A fresh break must run its own media sync even if the deferred
     // visibility callbacks for two consecutive breaks coalesce.
     if (next === "break")
@@ -391,13 +391,10 @@ Item {
       return;
     stateFile.setText(Model.serializeState({
       sessionState: sessionState,
-      phase: phase,
-      running: running,
       endsAt: endsAt,
       durationMs: durationMs,
       remainingMs: running ? Math.max(0, Math.round(endsAt - Date.now())) : remainingMs,
       completedFocus: completedFocus,
-      lockHeld: lockHeld,
       mediaPaused: mediaPaused
     }, Date.now()) + "\n");
   }

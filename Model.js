@@ -89,6 +89,10 @@ function normalizeSettings(raw) {
 const isPhase = (value) => PHASES.includes(value);
 const isBreak = (phase) => phase === "break";
 
+const phaseForSession = (state) => (state === "break" ? "break" : "focus");
+const isRunningSession = (state) => state === "focus" || state === "break";
+const isHeldSession = (state) => state === "held";
+
 function phaseMinutes(phase, settings) {
 	return isBreak(phase)
 		? BREAK_LENGTHS[settings.breakLength]
@@ -330,6 +334,34 @@ const remainingSeconds = (ms) =>
 
 const pad2 = (n) => String(n).padStart(2, "0");
 
+// Shared letter shortcuts; other keys, including Space and Escape, are
+// handled by each view.
+function timerActionForText(text) {
+	switch (text) {
+		case "r":
+		case "R":
+			return "stop";
+		case "s":
+		case "S":
+		case "n":
+		case "N":
+			return "skip";
+		case "e":
+		case "E":
+			return "extend";
+		default:
+			return "";
+	}
+}
+
+// Localize ASCII digits without changing separators or other characters.
+function localizeDigits(text, formatNumber) {
+	return String(text)
+		.split("")
+		.map((ch) => (ch >= "0" && ch <= "9" ? formatNumber(Number(ch)) : ch))
+		.join("");
+}
+
 // "mm:ss", or "h:mm:ss" past an hour. Digits are plain ASCII; the caller
 // localizes them.
 function formatClock(ms) {
@@ -375,8 +407,8 @@ function serializeState(state, now) {
 	const sessionState = SESSION_STATES.includes(state.sessionState)
 		? state.sessionState
 		: "idle";
-	const phase = sessionState === "break" ? "break" : "focus";
-	const running = sessionState === "focus" || sessionState === "break";
+	const phase = phaseForSession(sessionState);
+	const running = isRunningSession(sessionState);
 	return JSON.stringify({
 		version: STATE_VERSION,
 		sessionState,
@@ -386,7 +418,7 @@ function serializeState(state, now) {
 		durationMs: Math.round(state.durationMs),
 		remainingMs: Math.round(state.remainingMs),
 		completedFocus: state.completedFocus,
-		lockHeld: sessionState === "held",
+		lockHeld: isHeldSession(sessionState),
 		mediaPaused: validMediaPaused(state.mediaPaused),
 		savedAt: Math.round(now),
 	});
@@ -449,11 +481,7 @@ function parseState(raw, settings, now) {
 	) {
 		return fresh;
 	}
-	const phase = legacy
-		? data.phase
-		: data.sessionState === "break"
-			? "break"
-			: "focus";
+	const phase = legacy ? data.phase : phaseForSession(data.sessionState);
 	const durationMs =
 		clampMs(data.durationMs, MAX_REMAINING_MS) ||
 		phaseDurationMs(phase, settings);
@@ -467,7 +495,7 @@ function parseState(raw, settings, now) {
 		return fresh;
 	}
 
-	const running = sessionState === "focus" || sessionState === "break";
+	const running = isRunningSession(sessionState);
 	const state = {
 		sessionState,
 		phase,
@@ -476,7 +504,7 @@ function parseState(raw, settings, now) {
 		durationMs,
 		remainingMs,
 		completedFocus,
-		lockHeld: sessionState === "held",
+		lockHeld: isHeldSession(sessionState),
 		mediaPaused: [],
 	};
 	if (running) {

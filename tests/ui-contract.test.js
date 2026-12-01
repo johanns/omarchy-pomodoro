@@ -10,15 +10,33 @@ const test = require("node:test");
 const base = path.join(__dirname, "..");
 const panel = fs.readFileSync(path.join(base, "Panel.qml"), "utf8");
 const overlay = fs.readFileSync(path.join(base, "BreakScreen.qml"), "utf8");
+const model = fs.readFileSync(path.join(base, "Model.js"), "utf8");
 const strings = JSON.parse(
 	fs.readFileSync(path.join(base, "i18n/en.json"), "utf8"),
 );
 
-function panelFunction(name) {
-	const match = panel.match(
+function qmlFunction(source, name) {
+	const match = source.match(
 		new RegExp(`^ {2}function ${name}\\(.*?^ {2}}`, "ms"),
 	);
 	return match?.[0] ?? "";
+}
+
+function modelContext(context) {
+	vm.runInContext(
+		model +
+			"\nthis.Model={FOCUS_PRESETS,BREAK_LENGTHS,normalizeSettings,timerActionForText,localizeDigits};",
+		context,
+	);
+	return context;
+}
+
+function propertyExpression(source, name) {
+	const match = source.match(
+		new RegExp(`^ {2}readonly property var ${name}: (.+)$`, "m"),
+	);
+	assert.ok(match, `property ${name} is absent`);
+	return match[1];
 }
 
 function panelContext(
@@ -28,7 +46,17 @@ function panelContext(
 	cursorActive = true,
 ) {
 	const calls = [];
-	const context = vm.createContext({ sessionState, col, row, cursorActive });
+	const context = modelContext(
+		vm.createContext({ sessionState, col, row, cursorActive }),
+	);
+	vm.runInContext(
+		"this.cfg = Model.normalizeSettings({focusMinutes:50,breakLength:'long'});",
+		context,
+	);
+	context.root = context;
+	for (const name of ["focusOptions", "breakOptions", "behaviorRows", "rows"]) {
+		context[name] = vm.runInContext(propertyExpression(panel, name), context);
+	}
 	for (const [name, action] of Object.entries({
 		startTimer: "start",
 		pauseTimer: "pause",
@@ -38,22 +66,24 @@ function panelContext(
 		skipPhase: "skip",
 		extendPhase: "extend",
 		resetCount: "resetCount",
-		updateSetting: "setting",
 	})) {
 		context[name] = () => calls.push(action);
 	}
+	context.updateSetting = (key, value) => calls.push(["setting", key, value]);
 	for (const name of [
 		"actionsFor",
 		"activateTimerAction",
 		"clampActionCursor",
+		"rowWidth",
+		"placeCursor",
+		"moveCursor",
 		"activateCursor",
 		"handleTextKey",
 	]) {
-		vm.runInContext(panelFunction(name), context);
+		vm.runInContext(qmlFunction(panel, name), context);
 	}
-	if (context.actionsFor) {
-		context.timerActionNames = context.actionsFor(sessionState);
-	}
+	context.timerActionNames = context.actionsFor(sessionState);
+
 	return { context, calls };
 }
 
@@ -132,6 +162,8 @@ test("panel R stops, S/N skips, and E extends", () => {
 		r: "stop",
 		R: "stop",
 		s: "skip",
+		S: "skip",
+		n: "skip",
 		N: "skip",
 		e: "extend",
 		E: "extend",
@@ -150,7 +182,11 @@ test("panel count reset is reachable separately from timer actions", () => {
 	assert.ok(strings["action.resetCount"]);
 });
 
-function overlayKey(key, keyText) {
+function overlayKey(
+	key,
+	keyText,
+	{ shown = true, hasService = true, accepted = true } = {},
+) {
 	const match = overlay.match(/Keys\.onPressed: event => \{(.*?)^ {4}}/ms);
 	assert.ok(match, "overlay key handler missing");
 	const calls = [];
@@ -166,12 +202,15 @@ function overlayKey(key, keyText) {
 		service[action] = () => calls.push(action);
 	}
 	const event = { key, text: keyText, accepted: false };
-	vm.runInNewContext(`(function() {${match[1]}})()`, {
-		win: { service, shown: true },
-		event,
-		Qt: { Key_Escape: 1, Key_Space: 2 },
-	});
-	assert.equal(event.accepted, true);
+	const context = modelContext(
+		vm.createContext({
+			win: { service: hasService ? service : null, shown },
+			event,
+			Qt: { Key_Escape: 1, Key_Space: 2 },
+		}),
+	);
+	vm.runInContext(`(function() {${match[1]}})()`, context);
+	assert.equal(event.accepted, accepted);
 	return calls;
 }
 
@@ -179,8 +218,12 @@ test("break overlay Space and R stop; S/N skip; E extends; Esc hides", () => {
 	for (const [key, keyText, action] of [
 		[2, " ", "stop"],
 		[0, "r", "stop"],
+		[0, "R", "stop"],
+		[0, "s", "skip"],
 		[0, "S", "skip"],
 		[0, "n", "skip"],
+		[0, "N", "skip"],
+		[0, "e", "extend"],
 		[0, "E", "extend"],
 		[1, "", "hideBreakScreen"],
 	]) {
@@ -194,4 +237,131 @@ test("break overlay never exposes a phase pause, resume, or reset action", () =>
 	assert.match(overlay, /win\.service\.stop\(\)/);
 	assert.match(overlay, /win\.service\.skip\(\)/);
 	assert.match(overlay, /win\.service\.extend\(\)/);
+});
+
+test("navigation preserves the rendered row order, selected preset landing and clamps", () => {
+	const { context: c } = panelContext("focus", 0, "actions", false);
+	const behaviorRows = [
+		"notify",
+		"chime",
+		"breakScreen",
+		"pauseWhenLocked",
+		"pauseMedia",
+	];
+	assert.deepEqual(Array.from(c.rows), [
+		"count",
+		"actions",
+		"focus",
+		"break",
+		...behaviorRows,
+	]);
+	const model = panel.match(/model: (.+)\n\n {12}Toggle \{/);
+	assert.ok(model, "behavior toggle repeater missing");
+	assert.deepEqual(Array.from(vm.runInContext(model[1], c)), behaviorRows);
+	c.moveCursor(0, 1);
+	assert.deepEqual([c.cursorActive, c.row, c.col], [true, "actions", 0]);
+	c.moveCursor(0, -1);
+	c.moveCursor(0, -1);
+	assert.deepEqual([c.row, c.col], ["count", 0]);
+	c.moveCursor(0, 1);
+	c.moveCursor(99, 0);
+	assert.deepEqual([c.row, c.col], ["actions", 2]);
+	c.moveCursor(-99, 0);
+	assert.equal(c.col, 0);
+	c.moveCursor(0, 1);
+	assert.deepEqual([c.row, c.col], ["focus", 2]);
+	c.moveCursor(99, 0);
+	assert.equal(c.col, 3);
+	c.moveCursor(-99, 0);
+	assert.equal(c.col, 0);
+	c.moveCursor(0, 1);
+	assert.deepEqual([c.row, c.col], ["break", 1]);
+	c.moveCursor(-99, 0);
+	assert.equal(c.col, 0);
+	c.moveCursor(99, 0);
+	assert.equal(c.col, 1);
+	for (const row of behaviorRows) {
+		c.moveCursor(0, 1);
+		c.moveCursor(99, 0);
+		assert.deepEqual([c.row, c.col], [row, 0]);
+	}
+	c.moveCursor(0, 1);
+	assert.deepEqual([c.row, c.col], ["pauseMedia", 0]);
+});
+
+test("keyboard activation selects every preset and toggles every behavior setting", () => {
+	const { context: c, calls } = panelContext("focus");
+	for (const [row, key, values] of [
+		["focus", "focusMinutes", [15, 25, 50, 90]],
+		["break", "breakLength", ["short", "long"]],
+	]) {
+		for (const [index, value] of values.entries()) {
+			c.placeCursor(row, index);
+			c.activateCursor();
+			assert.deepEqual(calls.pop(), ["setting", key, value]);
+		}
+	}
+	for (const key of [
+		"notify",
+		"chime",
+		"breakScreen",
+		"pauseWhenLocked",
+		"pauseMedia",
+	]) {
+		c.placeCursor(key, 1);
+		c.activateCursor();
+		assert.deepEqual(calls.pop(), ["setting", key, !c.cfg[key]]);
+	}
+});
+
+test("irrelevant and unavailable shortcut input remains ignored", () => {
+	for (const key of ["", " ", "x", "rr", "ℛ", "ſ", undefined]) {
+		const { context, calls } = panelContext("break");
+		context.handleTextKey(key);
+		assert.deepEqual(calls, []);
+		assert.deepEqual(overlayKey(0, key, { accepted: false }), []);
+	}
+	for (const [key, text] of [
+		[1, ""],
+		[2, " "],
+		[0, "R"],
+		[0, "s"],
+		[0, "n"],
+		[0, "e"],
+	]) {
+		assert.deepEqual(
+			overlayKey(key, text, { shown: false, accepted: false }),
+			[],
+		);
+		assert.deepEqual(
+			overlayKey(key, text, { hasService: false, accepted: false }),
+			[],
+		);
+	}
+});
+
+test("countdown localization converts only ASCII digits using the current formatter", () => {
+	for (const source of [panel, overlay]) {
+		const called = [];
+		const context = modelContext(
+			vm.createContext({
+				Commons: {
+					I18n: {
+						formatNumber: (digit) => {
+							called.push(digit);
+							return "٠١٢٣٤٥٦٧٨٩"[digit];
+						},
+					},
+				},
+			}),
+		);
+		vm.runInContext(qmlFunction(source, "localizeDigits"), context);
+		assert.equal(
+			context.localizeDigits("01:23:45 / 6789٠４"),
+			"٠١:٢٣:٤٥ / ٦٧٨٩٠４",
+		);
+		assert.deepEqual(called, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+		context.Commons.I18n.formatNumber = (digit) => String(digit);
+		assert.equal(context.localizeDigits("01:23"), "01:23");
+	}
 });

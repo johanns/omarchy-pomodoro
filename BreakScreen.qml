@@ -30,7 +30,7 @@ PanelWindow {
   }
 
   function localizeDigits(text) {
-    return String(text).split("").map(ch => ch >= "0" && ch <= "9" ? Commons.I18n.formatNumber(Number(ch)) : ch).join("");
+    return Model.localizeDigits(text, digit => Commons.I18n.formatNumber(digit));
   }
 
   readonly property string clockText: localizeDigits(Model.formatClock(remainingMs))
@@ -84,18 +84,12 @@ PanelWindow {
       if (event.key === Qt.Key_Escape) {
         win.service.hideBreakScreen();
         event.accepted = true;
-      } else if (event.key === Qt.Key_Space) {
-        win.service.stop();
-        event.accepted = true;
-      } else if (event.text === "r" || event.text === "R") {
-        win.service.stop();
-        event.accepted = true;
-      } else if (event.text === "s" || event.text === "S" || event.text === "n" || event.text === "N") {
-        win.service.skip();
-        event.accepted = true;
-      } else if (event.text === "e" || event.text === "E") {
-        win.service.extend();
-        event.accepted = true;
+      } else {
+        const action = event.key === Qt.Key_Space ? "stop" : Model.timerActionForText(event.text);
+        if (action !== "") {
+          win.service[action]();
+          event.accepted = true;
+        }
       }
     }
 

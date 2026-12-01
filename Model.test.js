@@ -1049,6 +1049,68 @@ test("invalid v3 state or deadline falls back to idle; state discriminator defin
 	assert.equal(idle.completedFocus, 5);
 });
 
+test("v3 derives persisted phase, running and lock hold from each session state", () => {
+	const settings = Model.normalizeSettings({});
+	const now = 1_700_000_000_000;
+	for (const [sessionState, phase, running, lockHeld] of [
+		["idle", "focus", false, false],
+		["focus", "focus", true, false],
+		["paused", "focus", false, false],
+		["held", "focus", false, true],
+		["break", "break", true, false],
+	]) {
+		const durationMs = 25 * MIN;
+		const remainingMs = sessionState === "idle" ? durationMs : 12 * MIN;
+		const contradictory = {
+			phase: phase === "focus" ? "break" : "focus",
+			running: !running,
+			lockHeld: !lockHeld,
+		};
+		const raw = Model.serializeState(
+			{
+				sessionState,
+				...contradictory,
+				endsAt: now + remainingMs,
+				durationMs,
+				remainingMs,
+				completedFocus: 7,
+				mediaPaused: [BRAVE],
+			},
+			now,
+		);
+		const expected = {
+			version: 3,
+			sessionState,
+			phase,
+			running,
+			endsAt: running ? now + remainingMs : 0,
+			durationMs,
+			remainingMs,
+			completedFocus: 7,
+			lockHeld,
+			mediaPaused: [BRAVE],
+			savedAt: now,
+		};
+		assert.equal(raw, JSON.stringify(expected), sessionState);
+		const restored = Model.parseState(
+			JSON.stringify({ ...expected, ...contradictory }),
+			settings,
+			now,
+		);
+		same(restored, {
+			sessionState,
+			phase,
+			running,
+			endsAt: expected.endsAt,
+			durationMs,
+			remainingMs,
+			completedFocus: 7,
+			lockHeld,
+			mediaPaused: sessionState === "break" ? [BRAVE] : [],
+		});
+	}
+});
+
 console.log(`\n${passed} tests passed, ${failed} failed`);
 if (failed) {
 	process.exitCode = 1;
